@@ -59,6 +59,15 @@ struct SplitStage: View {
         )
         .overlay(alignment: .topLeading) {
             ZStack(alignment: .topLeading) {
+                if shown.isEmpty, ahead == nil,
+                   browser.editing && !browser.fieldOnWindow && !browser.editingInline {
+                    ZStack {
+                        Palette.ground.opacity(0.92)
+                        HomeGrid(browser: browser)
+                        Omnibox(browser: browser, over: false, fitted: true)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
                 ForEach(shown) { tab in
                     if let frame = frames[tab.id] {
                         PaneLayers(browser: browser, tab: tab, paired: shown.count > 1, width: frame.width,
@@ -186,7 +195,9 @@ private struct PaneLayers: View {
             Page(tab: tab, holdsPage: false, corner: corner, squareTop: squareTop, browser: browser)
 
             if focused {
-                if tab.isBlank { HomeGrid(browser: browser) }
+                if tab.isBlank || (browser.launching && !browser.summoning && !browser.fieldOnWindow) {
+                    HomeGrid(browser: browser)
+                }
                 // Over a page with the field on the window, the window's.
                 if !(browser.fieldOnWindow && !tab.isBlank) {
                     Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id)

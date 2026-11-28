@@ -1102,7 +1102,12 @@ struct ContentView: View {
         if browser.fieldOnWindow {
             // Settings › The field in the middle of the window: over the
             // whole window, as Arc's, in place of the page's (idea 753).
-            Omnibox(browser: browser, over: true, high: true)
+            ZStack {
+                if browser.launching && !browser.summoning {
+                    HomeGrid(browser: browser)
+                }
+                Omnibox(browser: browser, over: true, high: true)
+            }
         } else if !browser.prefs.splitView {
             ZStack {
                 HomeGrid(browser: browser)

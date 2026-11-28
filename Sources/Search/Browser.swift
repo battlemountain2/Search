@@ -3004,6 +3004,8 @@ final class Browser: NSObject, ObservableObject {
     private var lastClear: (batch: UUID, blank: Tab.ID?)?
 
     private var bag = Set<AnyCancellable>()
+    /// How many things the window itself listens to: the same however many tabs have come and gone.
+    var listeningCount: Int { bag.count }
     /// The minute-by-minute look for tabs to put to sleep, and the ear for
     /// macOS saying memory is short. See Sleep.swift.
     var dozing: Timer?
@@ -7189,6 +7191,12 @@ final class Browser: NSObject, ObservableObject {
     /// history, and no place in tomorrow's session.
     func newShyTab() {
         if websitePopup { tabDestination.newShyTab(); return }
+        // With every window closed, ⇧⌘N brings the closed window back, and a
+        // window that held nothing but an empty tab came back with it beside
+        // the private one: two tabs, the regular one first (idea 1415). Only
+        // then, and only a tab nothing was typed into.
+        let cameBack = shut && !isPopup && !tucked
+        defer { if cameBack { dropIdleBlanks(besidesPrivate: activeID) } }
         comeBackIfShut()
         // Never two empty private tabs, as ⌘T never makes two empty ones:
         // one already open is moved to the chosen position.
@@ -7213,6 +7221,18 @@ final class Browser: NSObject, ObservableObject {
         editing = false
         focusRequest += 1
         announce("A tab that keeps nothing")
+    }
+
+    /// The empty regular tabs of a window that came back for a private tab
+    /// and holds nothing else of the regular kind: a window opening on its
+    /// private tab alone, as Safari and Chrome open theirs. A pin, a page, a
+    /// grouped tab or one with words typed in it keeps them all.
+    private func dropIdleBlanks(besidesPrivate id: Tab.ID?) {
+        guard let id, tabs.contains(where: { $0.id == id && $0.shy }) else { return }
+        let regular = tabs.filter { !$0.shy && !$0.bench }
+        let idle = regular.filter { $0.pin == nil && $0.isBlank && $0.draft.isEmpty && split(for: $0) == nil && group(of: $0) == nil }
+        guard !idle.isEmpty, idle.count == regular.filter({ $0.pin == nil }).count else { return }
+        for tab in idle { close(tab) }
     }
 
     /// ⌘D. The same page, beside itself.
@@ -7903,6 +7923,11 @@ final class Browser: NSObject, ObservableObject {
 
     func prepare(_ tab: Tab) {
         tab.delegate = self
+        // What this window listens to in the tab goes with the tab, not with
+        // the window: kept in the window's own set, every tab closed over a
+        // week of use left its sinks behind, and a tab moved to another window
+        // went on being heard by the first. A tab prepared again listens once.
+        tab.subscriptions.removeAll()
         armSwipeClose(tab)
         // With two pages up, the keys going to the other one — Tab walked
         // past the last field of this one — make it the focused page, so the
@@ -8029,7 +8054,7 @@ final class Browser: NSObject, ObservableObject {
                 guard let self, let tab else { return }
                 heard(tab, noisy: noisy, stilled: stilled)
             }
-            .store(in: &bag)
+            .store(in: &tab.subscriptions)
 
         // A page's title lands a beat after the page itself, and a history
         // entry that only ever holds an address is half a memory.
@@ -8037,19 +8062,19 @@ final class Browser: NSObject, ObservableObject {
         tab.$address
             .dropFirst()
             .sink { [weak self] _ in self?.rememberSession() }
-            .store(in: &bag)
+            .store(in: &tab.subscriptions)
 
         tab.$muted
             .dropFirst()
             .sink { [weak self] _ in self?.rememberSession() }
-            .store(in: &bag)
+            .store(in: &tab.subscriptions)
 
         // Named or grouped here: so in the other windows, with Same tabs in
         // every window on (Twins.swift). Nothing otherwise.
         tab.$name.dropFirst().map { _ in () }
             .merge(with: tab.$groupID.dropFirst().map { _ in () })
             .sink { [weak self] in self?.twinsSoon() }
-            .store(in: &bag)
+            .store(in: &tab.subscriptions)
 
         tab.$title
             .dropFirst()
@@ -8059,7 +8084,7 @@ final class Browser: NSObject, ObservableObject {
                 guard let tab, !tab.shy, tab.translator == nil, let url = tab.address else { return }
                 self?.history(of: tab).retitle(url, title)
             }
-            .store(in: &bag)
+            .store(in: &tab.subscriptions)
     }
 
     /// Put the cursor back in the field, from wherever asked.
@@ -8237,9 +8262,17 @@ final class Browser: NSObject, ObservableObject {
     /// everywhere. An address typed out goes where it says, and one the grey
     /// ending finishes goes where the field shows.
     private func pickTop() {
-        guard ending == nil, Address.url(from: typed) == nil,
+        guard Address.url(from: typed) == nil,
               let first = offers.first, first.kind.isPlace
         else { return }
+        if let ending {
+            // Keep inline completion only when it leads to the exact top offer;
+            // otherwise clear it so the grey suffix never points elsewhere while Return opens row 0.
+            let sameDestination = Address.url(from: typed + ending).map {
+                History.identity(for: $0) == History.identity(for: first.url)
+            } ?? false
+            if !sameDestination { self.ending = nil }
+        }
         picked = 0
         typing.pickedByTyping = true
     }

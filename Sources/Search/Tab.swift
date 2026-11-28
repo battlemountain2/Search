@@ -986,6 +986,9 @@ final class Tab: ObservableObject, Identifiable {
     /// what you were just reading is what you are most likely to want back.
     /// Written into the session, so a tab's time away counts across quits.
     private(set) var touched = Date()
+    /// What the window it is in listens to in it (Browser.prepare): it goes
+    /// with the tab.
+    var subscriptions = Set<AnyCancellable>()
     /// Whether this pin has actually been viewed in a tab row (for FolderPeek ordering).
     private(set) var looked = false
     /// When it was last let go of: unpinned, taken out of its group, its
@@ -1022,10 +1025,12 @@ final class Tab: ObservableObject, Identifiable {
         guard let built else { return memory }
         return built.isLoading ? nil : built.interactionState
     }
-    /// The last picture of that page, compressed, for the moment it wakes.
-    private var picture: Data?
+    /// The last picture of that page, compressed, for the moment it wakes:
+    /// kept in a file, so the hundreds a long run leaves cost the app none of
+    /// its memory (see KeptPicture).
+    private var picture: KeptPicture?
     /// For the bench.
-    var keptPicture: Data? { picture }
+    var keptPicture: Data? { picture?.bytes }
     /// That picture, over the stage while the page is rebuilt underneath it:
     /// coming back to a tab that slept starts from what you left, not white.
     @Published private(set) var cover: NSImage?
@@ -1406,6 +1411,8 @@ final class Tab: ObservableObject, Identifiable {
         // The main frame, where the float looks: a video WebKit paused as
         // the page went out of sight still floats (see Isolate.watch).
         add(Isolate.watch, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        // A picture opened on its own sits on grey, not white (ImageBackdrop.swift).
+        add(ImageBackdrop.script, .atDocumentStart, mainFrameOnly: true, in: Web.world)
         // The store's "Add to Search" only where Search can add extensions.
         // Before macOS 15.4 it was drawn all the same, and pressing it did
         // nothing at all; Settings › Extensions says what they need instead.
@@ -1878,7 +1885,8 @@ final class Tab: ObservableObject, Identifiable {
     func sleep(picture: Data?) {
         guard let url = address, let built else { return }
         memory = built.interactionState
-        self.picture = picture
+        // A private tab's stays in memory: nothing of one is written down.
+        self.picture = picture.map { KeptPicture($0, inMemory: shy) }
         pending = url
         stale = false
         pull = nil
@@ -1938,9 +1946,9 @@ final class Tab: ObservableObject, Identifiable {
     /// comes from the picture kept for waking it; a tab brought back from
     /// last time and not opened yet has none, rather than a page built for it.
     func preview(width: CGFloat, _ done: @escaping (NSImage?) -> Void) {
-        if let picture {
+        if let bytes = picture?.bytes {
             DispatchQueue.global(qos: .userInitiated).async {
-                let source = CGImageSourceCreateWithData(picture as CFData, nil)
+                let source = CGImageSourceCreateWithData(bytes as CFData, nil)
                 let options = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceThumbnailMaxPixelSize: Int(width * 2)
@@ -2212,7 +2220,7 @@ final class Tab: ObservableObject, Identifiable {
         immersed = false
         let state = memory
         memory = nil
-        if let picture, let image = NSImage(data: picture) {
+        if let bytes = picture?.bytes, let image = NSImage(data: bytes) {
             cover = image
             // Whatever happens to the page, the picture doesn't outstay it.
             uncover(after: 4)

@@ -110,8 +110,8 @@ struct IconTile: View {
         let _ = Bench.count("row")
         ZStack {
             if closable && hovering {
-                // Put away rather than closed, in a group (Browser.closeTab).
-                Image(systemName: browser.putsAway(tab) ? "minus" : "xmark")
+                // The cross closes it in a group too; ⌘W puts a grouped page away.
+                Image(systemName: "xmark")
                     .font(.system(size: 8, weight: .semibold))
                     .foregroundStyle(Palette.muted)
                     .frame(width: 15, height: 15)
@@ -317,7 +317,7 @@ struct IconPair: View {
 
     private func half(_ tab: Tab) -> some View {
         IconTile(browser: browser, prefs: prefs, tab: tab, live: focused == tab.id, pill: pill,
-                 close: { browser.closeTab(tab) }, interactive: interactive, half: true)
+                 close: { browser.close(tab) }, interactive: interactive, half: true)
             .opacity(separation.leaving.map { leaving in leaving != tab.id && pages.contains { $0.id == leaving } } == true ? 0.35 : 1)
             .background {
                 if focused == tab.id {

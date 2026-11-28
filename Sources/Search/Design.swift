@@ -293,6 +293,82 @@ struct EdgeGrip: View {
     }
 }
 
+/// The pointer's own resize cursor and hover state for a draggable column edge.
+/// AppKit sends no mouseExited when a button is released after dragging off
+/// the edge, so changing `release` asks the tracking view where the pointer
+/// actually is.
+struct ResizeEdgeCursor: NSViewRepresentable {
+    let hover: (Bool) -> Void
+    var release = 0
+
+    func makeNSView(context: Context) -> EdgeCursorView {
+        let view = EdgeCursorView()
+        view.hover = hover
+        view.released = release
+        return view
+    }
+
+    func updateNSView(_ view: EdgeCursorView, context: Context) {
+        view.hover = hover
+        if view.released != release {
+            view.released = release
+            view.resync()
+        }
+    }
+
+    final class EdgeCursorView: NSView {
+        var hover: ((Bool) -> Void)?
+        var released = 0
+        private(set) var inside = false
+
+        func resync(pointer: NSPoint? = nil) {
+            guard let window else { return set(false) }
+            let spot = convert(pointer ?? window.mouseLocationOutsideOfEventStream, from: nil)
+            set(bounds.contains(spot))
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func resetCursorRects() {
+            addCursorRect(bounds, cursor: .resizeLeftRight)
+        }
+
+        override func updateTrackingAreas() {
+            super.updateTrackingAreas()
+            trackingAreas.forEach(removeTrackingArea)
+            addTrackingArea(NSTrackingArea(
+                rect: .zero,
+                options: [.mouseEnteredAndExited, .mouseMoved, .cursorUpdate, .activeInActiveApp, .inVisibleRect],
+                owner: self, userInfo: nil
+            ))
+            window?.invalidateCursorRects(for: self)
+        }
+
+        override func cursorUpdate(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+        override func mouseMoved(with event: NSEvent) { NSCursor.resizeLeftRight.set() }
+
+        override func mouseEntered(with event: NSEvent) {
+            NSCursor.resizeLeftRight.set()
+            set(true)
+        }
+
+        override func mouseExited(with event: NSEvent) { set(false) }
+
+        private func set(_ on: Bool) {
+            guard on != inside else { return }
+            inside = on
+            hover?(on)
+        }
+    }
+}
+
+extension View {
+    /// The left-right cursor over this view, and whether the pointer is on it.
+    func resizeEdge(release: Int = 0, hover: @escaping (Bool) -> Void) -> some View {
+        overlay(ResizeEdgeCursor(hover: hover, release: release))
+    }
+}
+
 // One spring for anything that moves between two places, one for anything that
 // arrives or leaves. Using the same two everywhere is most of why a thing feels
 // like a single piece of software rather than a pile of views.
