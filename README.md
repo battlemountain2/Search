@@ -1,3 +1,18 @@
+# Search (fork)
+
+My personal fork of Search by Office Commun, a small, fast, quiet web browser for the Mac. The upstream README follows below.
+
+What this fork changes:
+
+- Zen floating top bar
+- Frosted glass wallpaper blur
+- Smart audio exclusivity
+- Trackpad haptics
+
+Work happens in Antigravity sessions; the roadmap lives in my notes.
+
+---
+
 # Search
 
 A small, fast, quiet web browser for the Mac, by [Office Commun](https://officecommun.com).
