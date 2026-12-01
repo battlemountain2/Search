@@ -11,7 +11,9 @@ enum CleanLink {
     /// every one of Google Analytics' campaign tags.
     static let tracking: Set<String> = [
         "fbclid", "gclid", "dclid", "gbraid", "wbraid", "msclkid", "yclid",
-        "twclid", "ttclid", "mc_eid", "igshid", "igsh", "_hsenc", "_hsmi", "mkt_tok",
+        "twclid", "ttclid", "mc_eid", "mc_cid", "igshid", "igsh", "_hsenc", "_hsmi",
+        "mkt_tok", "vero_id", "vero_conv", "oly_anon_id", "oly_enc_id",
+        "wickedid", "rb_clickid", "epik", "s_kwcid", "irclickid",
     ]
 
     /// Names that track on some sites and may mean something on others: a
@@ -20,9 +22,11 @@ enum CleanLink {
         "si": ["youtube.com", "youtu.be", "spotify.com"],
     ]
 
-    /// A signed address: S3, Google Cloud, CloudFront and the like.
+    /// A signed address: S3, Google Cloud, CloudFront, HMAC tokens and the like.
     static let signatures: Set<String> = [
-        "x-amz-signature", "x-goog-signature", "signature", "sig",
+        "x-amz-signature", "x-amz-credential", "x-amz-algorithm",
+        "x-goog-signature", "x-goog-credential",
+        "signature", "sig", "hmac", "policy", "key-pair-id",
     ]
 
     /// The address without its tracking parameters, or the same address

@@ -1155,7 +1155,9 @@ enum SpaceMenu {
             }
         }
         menu.addItem(.separator())
-        menu.addItem(item("New Space…") { browser.askForSpace() })
+        let newSpace = item("New Space…") { browser.askForSpace() }
+        newSpace.image = NSImage(systemSymbolName: "plus.square", accessibilityDescription: nil)
+        menu.addItem(newSpace)
         // The profiles, once there is more than one (see Profiles.swift).
         // It switches the window's profile, the one ticked; it doesn't move
         // the space, so it isn't named like one of the space's own settings.
@@ -1164,14 +1166,17 @@ enum SpaceMenu {
             let profiles = NSMenu()
             for entry in ProfileMenu.items(for: browser) { profiles.addItem(entry) }
             let holder = NSMenuItem(title: "Switch to Profile", action: nil, keyEquivalent: "")
+            holder.image = NSImage(systemSymbolName: "person.2", accessibilityDescription: nil)
             holder.submenu = profiles
             menu.addItem(holder)
         }
         menu.addItem(.separator())
         let here = browser.space
-        menu.addItem(item("Rename “\(here.name)”…") {
+        let rename = item("Rename “\(here.name)”…") {
             Ask.name("Rename Space", placeholder: here.name, initial: here.name, confirm: "Rename") { browser.renameSpace(here.id, to: $0) }
-        })
+        }
+        rename.image = NSImage(systemSymbolName: "pencil", accessibilityDescription: nil)
+        menu.addItem(rename)
         let icons = NSMenu()
         for (symbol, name) in zip(Spaces.icons, Spaces.iconNames) {
             let choice = item(name, checked: here.symbol == symbol) { browser.setSpaceIcon(here.id, to: symbol) }
@@ -1179,34 +1184,47 @@ enum SpaceMenu {
             icons.addItem(choice)
         }
         let icon = NSMenuItem(title: "Icon", action: nil, keyEquivalent: "")
+        icon.image = NSImage(systemSymbolName: here.symbol, accessibilityDescription: nil)
         icon.submenu = icons
         menu.addItem(icon)
         // Everything the space can wear, in one popover (see SpaceLookPicker).
-        menu.addItem(item("Colour…") {
+        let colour = item("Colour…") {
             // Once the menu has gone: a popover shown while it tracks closes with it.
             DispatchQueue.main.async { SpaceLookPopover.show(for: browser) }
-        })
+        }
+        colour.image = NSImage(systemSymbolName: "paintpalette", accessibilityDescription: nil)
+        menu.addItem(colour)
         // The order is the swipe's, and ⌃1–⌃9's. With profiles in one
         // window, past its profile's first or last space the move takes the
         // whole profile past the one beside it, so any profile can come first.
         if let at = browser.spaces.firstIndex(where: { $0.id == here.id }) {
             if at > 0 {
-                menu.addItem(item("Move Left") { browser.moveSpace(here.id, to: at - 1) })
+                let left = item("Move Left") { browser.moveSpace(here.id, to: at - 1) }
+                left.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+                menu.addItem(left)
             } else if browser.profileBeyond(-1) != nil {
-                menu.addItem(item("Move Left") { Profiles.shared.move(browser.profileID, by: -1) })
+                let left = item("Move Left") { Profiles.shared.move(browser.profileID, by: -1) }
+                left.image = NSImage(systemSymbolName: "chevron.left", accessibilityDescription: nil)
+                menu.addItem(left)
             }
             if at < browser.spaces.count - 1 {
-                menu.addItem(item("Move Right") { browser.moveSpace(here.id, to: at + 1) })
+                let right = item("Move Right") { browser.moveSpace(here.id, to: at + 1) }
+                right.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+                menu.addItem(right)
             } else if browser.profileBeyond(1) != nil {
-                menu.addItem(item("Move Right") { Profiles.shared.move(browser.profileID, by: 1) })
+                let right = item("Move Right") { Profiles.shared.move(browser.profileID, by: 1) }
+                right.image = NSImage(systemSymbolName: "chevron.right", accessibilityDescription: nil)
+                menu.addItem(right)
             }
         }
         // Every group of this space, folded or opened at once, as in Arc.
         if browser.prefs.usesTabGroups, !browser.tabGroups.isEmpty {
             menu.addItem(.separator())
             let fold = item("Fold All Groups") { browser.foldAllGroups(true) }
+            fold.image = NSImage(systemSymbolName: "rectangle.compress.vertical", accessibilityDescription: nil)
             fold.isEnabled = browser.canFoldAllGroups
             let unfold = item("Unfold All Groups") { browser.foldAllGroups(false) }
+            unfold.image = NSImage(systemSymbolName: "rectangle.expand.vertical", accessibilityDescription: nil)
             unfold.isEnabled = browser.canUnfoldAllGroups
             menu.autoenablesItems = false
             menu.addItem(fold)
@@ -1224,20 +1242,23 @@ enum SpaceMenu {
         places.addItem(.separator())
         places.addItem(item("Choose Folder…") { Ask.folder { browser.setSpaceDownloads(here.id, to: $0) } })
         let downloads = NSMenuItem(title: "Downloads", action: nil, keyEquivalent: "")
+        downloads.image = NSImage(systemSymbolName: "arrow.down.circle", accessibilityDescription: nil)
         downloads.submenu = places
         menu.addItem(downloads)
         if browser.canDeleteSpace(here.id) {
             menu.addItem(.separator())
             // Signed in with the others, it has no cookies of its own to erase.
             let own = Spaces.ownsStore(here.id)
-            menu.addItem(item("Delete “\(here.name)”…") {
+            let del = item("Delete “\(here.name)”…") {
                 Ask.sure("Delete “\(here.name)”?",
                          detail: own ? "Its tabs close, and its cookies and sign-ins are erased from this Mac. History and bookmarks stay."
                                      : "Its tabs and pins close. Your sign-ins, history and bookmarks stay.",
                          confirm: "Delete") {
                     browser.deleteSpace(here.id)
                 }
-            })
+            }
+            del.image = NSImage(systemSymbolName: "trash", accessibilityDescription: nil)
+            menu.addItem(del)
         } else if browser.spaces.count == 1, browser.profileID != Profile.personalID {
             // A profile's last space goes with the profile.
             let profile = Profiles.shared.profile(browser.profileID)

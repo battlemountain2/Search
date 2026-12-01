@@ -3225,6 +3225,10 @@ final class Browser: NSObject, ObservableObject {
         if first {
             Spaces.seedHistories()
             Shield.shared.enabled = prefs.shielded
+            Shield.shared.onListsChanged = {
+                let controllers = Browsers.all.flatMap { $0.tabs.compactMap { $0.built?.configuration.userContentController } }
+                Shield.shared.apply(to: controllers)
+            }
             Shield.shared.compile()
             if #available(macOS 15.4, *) { Extensions.shared.start(for: self) }
             if prefs.bench {
@@ -3603,8 +3607,16 @@ final class Browser: NSObject, ObservableObject {
             .sink { [weak self] on in
                 guard let self else { return }
                 Shield.shared.enabled = on
-                Shield.shared.apply(to: tabs.compactMap { $0.built?.configuration.userContentController })
+                let controllers = Browsers.all.flatMap { $0.tabs.compactMap { $0.built?.configuration.userContentController } }
+                Shield.shared.apply(to: controllers)
+                Browsers.all.flatMap(\.tabs).forEach { $0.rearm() }
                 announce(on ? "Ads and trackers blocked" : "Blocking off — reload to see the difference")
+            }
+            .store(in: &bag)
+        prefs.$shieldScriptlets
+            .dropFirst()
+            .sink { _ in
+                Browsers.all.flatMap(\.tabs).forEach { $0.rearm() }
             }
             .store(in: &bag)
 
@@ -4660,6 +4672,7 @@ final class Browser: NSObject, ObservableObject {
         for pane in tabs where members.contains(pane.id) && !pane.isBlank {
             if !pane.wake() { pane.revive() }
         }
+        Haptics.click()
         rememberSession()
     }
 
@@ -4695,6 +4708,7 @@ final class Browser: NSObject, ObservableObject {
         editing = true
         typed = ""
         focusRequest += 1
+        Haptics.click()
         rememberSession()
     }
 
@@ -4717,6 +4731,7 @@ final class Browser: NSObject, ObservableObject {
         editing = true
         typed = ""
         focusRequest += 1
+        Haptics.click()
         rememberSession()
     }
 
@@ -4927,6 +4942,7 @@ final class Browser: NSObject, ObservableObject {
         var row = tabs.filter { !pair.contains($0.id) }
         row.insert(contentsOf: members.reversed(), at: min(start, row.count))
         tabs = row
+        Haptics.tap()
         rememberSession()
     }
 
@@ -4934,6 +4950,7 @@ final class Browser: NSObject, ObservableObject {
     func evenSplit() {
         guard let pair = activeSplit else { return }
         setSplitSizes(pair.id, TabSplit.even(pair.tabs.count))
+        Haptics.tap()
     }
 
     /// The divider's menu › Close Both. Remembered as one, as Close Tabs

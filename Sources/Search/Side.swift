@@ -2017,7 +2017,7 @@ private struct PinSquare: View, Equatable {
                 Ring(size: scale * 11 / 34)
             } else if prefs.glyph == .icons, let icon = tab.icon {
                 Mark(icon: icon, letter: tab.pin ?? "", size: scale * 16 / 34, dim: tab.asleep,
-                     contrast: prefs.highContrastText)
+                     contrast: prefs.highContrastText, backdrop: true)
             } else {
                 Text(tab.pin ?? "")
                     .font(.system(size: scale * 12 / 34, weight: .medium))
@@ -2224,7 +2224,7 @@ private struct SideRow: View, Equatable {
     private var putAway: Bool { grouped && tab.asleep && !live }
     /// Any other tab asleep, with Settings › Tabs › Dim sleeping tabs on:
     /// faded until the pointer is on it.
-    private var dim: Bool { prefs.dimsSleepingTabs && tab.asleep && !live && !hovering && !putAway }
+    private var dim: Bool { prefs.dimsSleepingTabs && tab.asleep && !live && !putAway }
     private var arrowEdge: Edge { prefs.sidePosition == .right ? .leading : .trailing }
 
     var body: some View {
@@ -2271,8 +2271,15 @@ private struct SideRow: View, Equatable {
                     PopupSign(browser: browser, tab: tab, colour: colour)
                     // The page is translated (Translate.swift).
                     TranslateSign(tab: tab, colour: colour)
+                    if tab.asleep && !live {
+                        Image(systemName: "moon.zzz")
+                            .font(.system(size: 9.5))
+                            .foregroundStyle(colour.opacity(0.42))
+                            .help("Tab is asleep")
+                    }
                     TitleAtRest(label: tab.label, rest: rest, shown: atRest, hovering: hovering,
-                                size: prefs.sideTitle, colour: colour, roomy: true, dim: dim)
+                                size: prefs.sideTitle, colour: colour, roomy: true, dim: dim,
+                                weight: live ? .medium : .regular)
                 }
             }
             // Pushed to the leading edge by its frame, not a Spacer: the

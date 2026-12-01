@@ -279,15 +279,16 @@ private struct GroupHeadingShared: ViewModifier {
             .onDrag { NSItemProvider(object: "search-group:\(group.id.uuidString)" as NSString) }
             .contextMenu {
                 // First, as Chrome has it: a tab at the group's end, in front.
-                Button("New Tab in Group") { browser.newTab(inGroup: group.id) }
+                Button("New Tab in Group", systemImage: "plus") { browser.newTab(inGroup: group.id) }
                 Divider()
-                Button("Rename Group") { browser.editingGroupID = group.id }
-                Button(group.collapsed ? "Expand Group" : "Collapse Group") { browser.toggleTabGroup(group.id) }
-                Button("Colour…") { choosingColour = true }
+                Button("Rename Group", systemImage: "pencil") { browser.editingGroupID = group.id }
+                Button(group.collapsed ? "Expand Group" : "Collapse Group",
+                       systemImage: group.collapsed ? "chevron.down" : "chevron.right") { browser.toggleTabGroup(group.id) }
+                Button("Colour…", systemImage: "paintpalette") { choosingColour = true }
                 // The whole group into another space, still a group there: Arc's
                 // folders came in wherever Arc had them.
                 if browser.prefs.usesSpaces, browser.spaces.count > 1 {
-                    Menu("Move Group to Space") {
+                    Menu("Move Group to Space", systemImage: "arrow.right.square") {
                         ForEach(browser.spaces.filter { $0.id != browser.spaceID }) { space in
                             Button {
                                 browser.move(group: group.id, toSpace: space.id)
@@ -298,8 +299,8 @@ private struct GroupHeadingShared: ViewModifier {
                     }
                 }
                 Divider()
-                Button("Ungroup Tabs") { browser.removeTabGroup(group.id) }
-                Button("Close Group") { browser.closeTabGroup(group.id) }
+                Button("Ungroup Tabs", systemImage: "rectangle.stack.badge.minus") { browser.removeTabGroup(group.id) }
+                Button("Close Group", systemImage: "xmark.square", role: .destructive) { browser.closeTabGroup(group.id) }
             }
             .popover(isPresented: $choosingColour,
                      hangingFrom: horizontal ? .bottom : (browser.prefs.sidePosition == .right ? .leading : .trailing)) {

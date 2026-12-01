@@ -10,7 +10,7 @@ struct ZenTopBar: View {
     @ObservedObject var prefs: Preferences
     var ground = RowGround.own
 
-    static let height: CGFloat = 30
+    static let height: CGFloat = 34
 
     @State private var capsuleHovered = false
     @State private var showToolbox = false
@@ -34,6 +34,7 @@ struct ZenTopBar: View {
                 .padding(.horizontal, max(navWidth, extWidth) + 10)
         }
         .padding(.horizontal, ground == .card ? 8 : 6)
+        .padding(.bottom, 2)
         .frame(height: ZenTopBar.height)
         .background(WindowDragBar())
         .background {
@@ -53,7 +54,7 @@ struct ZenTopBar: View {
     @ViewBuilder
     private var navigationControls: some View {
         HStack(spacing: 2) {
-            if browser.folded {
+            if browser.folded && !prefs.zenTopBarHidesWithFold && prefs.foldButton {
                 ZenToolbarButton(
                     icon: prefs.sidePosition == .right ? "sidebar.right" : "sidebar.left",
                     help: "Show Sidebar   ⌘S"
@@ -98,18 +99,20 @@ struct ZenTopBar: View {
 
                 if tab.burner {
                     Text("BURNER")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .tracking(0.3)
                         .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.30))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 3.5))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 4))
                 } else if tab.shy {
                     Text("PRIVATE")
-                        .font(.system(size: 8, weight: .bold))
+                        .font(.system(size: 8.5, weight: .semibold))
+                        .tracking(0.3)
                         .foregroundStyle(Color.purple.opacity(0.95))
-                        .padding(.horizontal, 4)
-                        .padding(.vertical, 1)
-                        .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 3.5))
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
                 }
 
                 // Domain text / inline address editor

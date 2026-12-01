@@ -680,6 +680,7 @@ final class PaneStage: NSView {
         for web in unbacked.allObjects { _ = Self.drawsBackground(web, true) }
         unbacked.removeAllObjects()
         for slot in slots { slot.layer?.backgroundColor = nil }
+        GlassPanes.unsettle(window)
     }
 
     /// WebKit's switch for the background a web view draws where its page
@@ -933,6 +934,7 @@ final class PaneDivider: NSView {
         guard let stage else { return }
         if event.clickCount == 2 {
             stage.setShare(stage.evenShare(at: index), at: index)
+            Haptics.tap()
             return
         }
         dragging = true
@@ -963,9 +965,12 @@ final class PaneDivider: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
         let all = (stage?.pageCount ?? 2) > 2 ? "Close All" : "Close Both"
-        for (title, action) in [("Swap Pages", PaneStage.Action.swap), ("Even Out", .even),
-                                ("Separate", .separate), (all, .closeBoth)] {
+        for (title, symbol, action) in [("Swap Pages", "arrow.left.arrow.right", PaneStage.Action.swap),
+                                        ("Even Out", "rectangle.split.2x1", .even),
+                                        ("Separate", "rectangle.portrait.on.rectangle.portrait", .separate),
+                                        (all, "xmark.square", .closeBoth)] {
             let item = NSMenuItem(title: title, action: #selector(chose(_:)), keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             item.target = self
             item.representedObject = action
             menu.addItem(item)

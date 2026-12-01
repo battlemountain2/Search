@@ -161,28 +161,29 @@ struct PinFolderHeading: View {
     @ViewBuilder
     private var menu: some View {
         let folders = browser.pinFolders
-        Button("Rename Folder") { browser.editingPinFolder = folder.id }
-        Button(folder.collapsed ? "Expand Folder" : "Collapse Folder") { browser.togglePinFolder(folder.id) }
+        Button("Rename Folder", systemImage: "pencil") { browser.editingPinFolder = folder.id }
+        Button(folder.collapsed ? "Expand Folder" : "Collapse Folder",
+               systemImage: folder.collapsed ? "chevron.down" : "chevron.right") { browser.togglePinFolder(folder.id) }
         if folder.isLive {
-            Button("Refresh") { LiveFolders.refresh(folder.id, in: browser.spaceID) }
+            Button("Refresh", systemImage: "arrow.clockwise") { LiveFolders.refresh(folder.id, in: browser.spaceID) }
         } else {
-            Button("New Folder Inside") { browser.newPinFolder(in: folder.id) }
+            Button("New Folder Inside", systemImage: "folder.badge.plus") { browser.newPinFolder(in: folder.id) }
                 .disabled(!PinTree.canMake(in: folder.id, in: folders))
-            Button("New Live Folder Inside…") { LiveFolders.ask(for: browser, in: folder.id) }
+            Button("New Live Folder Inside…", systemImage: "dot.radiowaves.left.and.right") { LiveFolders.ask(for: browser, in: folder.id) }
                 .disabled(!PinTree.canMake(in: folder.id, in: folders))
         }
-        Menu("Move Folder To") {
-            Button("Top of Pinned Rows") { browser.movePinFolder(folder.id, into: nil) }
+        Menu("Move Folder To", systemImage: "folder") {
+            Button("Top of Pinned Rows", systemImage: "arrow.up.to.line") { browser.movePinFolder(folder.id, into: nil) }
                 .disabled(folder.parent == nil)
             let others = PinFolderMenu.entries(folders).filter { $0.folder.id != folder.id }
             if !others.isEmpty { Divider() }
             ForEach(others, id: \.folder.id) { entry in
-                Button(entry.title) { browser.movePinFolder(folder.id, into: entry.folder.id) }
+                Button(entry.title, systemImage: "folder") { browser.movePinFolder(folder.id, into: entry.folder.id) }
                     .disabled(folder.parent == entry.folder.id || !PinTree.canMove(folder.id, into: entry.folder.id, in: folders))
             }
         }
         Divider()
-        Button("Delete Folder") { browser.deletePinFolder(folder.id) }
+        Button("Delete Folder", systemImage: "trash", role: .destructive) { browser.deletePinFolder(folder.id) }
     }
 }
 

@@ -1000,7 +1000,7 @@ private struct TabPill: View, Equatable {
     /// whatever Dim sleeping tabs says, as its row in the column is, so a
     /// press on its minus is seen to have done something (idea 950).
     private var dim: Bool {
-        (prefs.dimsSleepingTabs || browser.group(of: tab) != nil) && tab.asleep && !live && !hovering
+        (prefs.dimsSleepingTabs || browser.group(of: tab) != nil) && tab.asleep && !live
     }
     /// Its cross closes it, in a group as anywhere (idea 1412); putting a
     /// grouped tab's page away is ⌘W and the tab's menu.
@@ -1028,7 +1028,7 @@ private struct TabPill: View, Equatable {
                         Ring(size: 11)
                     } else if prefs.glyph == .icons, let icon = tab.icon {
                         Mark(icon: icon, letter: tab.pin ?? "", size: 16, dim: tab.asleep,
-                             contrast: prefs.highContrastText)
+                             contrast: prefs.highContrastText, backdrop: true)
                     } else {
                         Text(tab.pin ?? "")
                             .font(.system(size: 12, weight: .medium))
@@ -1250,7 +1250,8 @@ private struct TabPill: View, Equatable {
                 // The page is translated (Translate.swift).
                 TranslateSign(tab: tab, colour: colour)
                 TitleAtRest(label: tab.label, rest: rest, shown: atRest, hovering: hovering,
-                            size: 12.5, colour: colour, roomy: false, dim: dim, record: tab.id)
+                            size: 12.5, colour: colour, roomy: false, dim: dim,
+                            weight: live ? .medium : .regular, record: tab.id)
             }
 
             Spacer(minLength: Metrics.tabSpring)
@@ -1434,6 +1435,7 @@ struct Carried: ViewModifier {
     /// Cancelled with Escape: put down until the hand lets go, not picked
     /// up again by its next move.
     @State private var escaped = false
+    @State private var overPage = false
 
     func body(content: Content) -> some View {
         // What it has travelled, less the ground its new place has already
@@ -1496,12 +1498,17 @@ struct Carried: ViewModifier {
                             from = index
                             start = Carried.leading(of: index, in: steps)
                             origin = nil
+                            overPage = false
                             CarryGuard.open(ticket, end: callOff)
                         }
-                        travel = vertical ? value.translation.height : value.translation.width
+                        if !overPage { travel = vertical ? value.translation.height : value.translation.width }
                         // Asked every move, so the block it left lets go
                         // of it as soon as it is elsewhere.
-                        let crossed = cross?(value.location) == true
+                        let crossed = !overPage && cross?(value.location) == true
+                        if !overPage, vertical, let browser, value.location.x < -10 || value.location.x > browser.prefs.columnWidth - 10 {
+                            overPage = true
+                            travel = Carried.leading(of: index, in: steps) - start
+                        }
                         var splitting = false
                         if let browser, let tab, browser.prefs.splitView {
                             splitting = TabDrag.shared.update(browser: browser, tab: tab,
@@ -1510,7 +1517,7 @@ struct Carried: ViewModifier {
                         // After the update, which works out the half of a
                         // pair that was picked up.
                         lift(at: value.location)
-                        if splitting || crossed { return }
+                        if splitting || crossed || overPage { return }
                         // A tab of a group, or one over a group, lands where
                         // it is let go (see GroupDropFrames.resolve) rather
                         // than moving along the row as it goes.
@@ -1898,17 +1905,17 @@ struct TabMenu: View {
             // Right-clicked among tabs picked in the column: all of them, as
             // a drag onto a group takes them (see carried).
             let moving = browser.carried(with: tab)
-            Menu("Move to Group") {
+            Menu("Move to Group", systemImage: "rectangle.3.group") {
                 // All of them at once, in their order: one step for ⌘Z.
-                Button("New Group") { browser.addTabGroup(containing: [tab] + moving.filter { $0 !== tab }) }
+                Button("New Group", systemImage: "plus.rectangle.on.folder") { browser.addTabGroup(containing: [tab] + moving.filter { $0 !== tab }) }
                 if !browser.tabGroups.isEmpty { Divider() }
                 ForEach(browser.tabGroups) { group in
-                    Button(group.name) { browser.move(moving, toGroup: group.id) }
+                    Button(group.name, systemImage: "folder") { browser.move(moving, toGroup: group.id) }
                         .disabled(moving.allSatisfy { $0.groupID == group.id })
                 }
                 if moving.contains(where: { $0.groupID != nil }) {
                     Divider()
-                    Button("Remove from Group") { browser.move(moving, toGroup: nil) }
+                    Button("Remove from Group", systemImage: "folder.badge.minus") { browser.move(moving, toGroup: nil) }
                 }
             }
         }
@@ -1923,17 +1930,17 @@ struct TabMenu: View {
         let count = picked.count
         if picked.allSatisfy({ $0.pin == nil && !$0.shy && !$0.bench }) { groupMenu }
         if picked.allSatisfy({ $0.pin == nil && $0.isWeb && !$0.shy }) {
-            Button("Pin \(count) Tabs") { for each in picked { browser.pin(each) } }
+            Button("Pin \(count) Tabs", systemImage: "pin") { for each in picked { browser.pin(each) } }
             if browser.prefs.showsPinRows {
-                Button("Pin \(count) Tabs as Rows") { for each in picked { browser.pin(each, listed: true) } }
+                Button("Pin \(count) Tabs as Rows", systemImage: "pin.square") { for each in picked { browser.pin(each, listed: true) } }
             }
         } else if picked.allSatisfy({ $0.pin != nil }) {
-            Button("Unpin \(count) Tabs") { for each in picked { browser.unpin(each) } }
+            Button("Unpin \(count) Tabs", systemImage: "pin.slash") { for each in picked { browser.unpin(each) } }
             pickedFolderMenu(picked)
         }
         if browser.prefs.usesSpaces, picked.allSatisfy({ !$0.bench && !$0.everywhere
                && $0.address.flatMap({ Browser.extensionHost(of: $0) }) == nil }) {
-            Menu("Move to Space") {
+            Menu("Move to Space", systemImage: "arrow.right.square") {
                 ForEach(browser.spaces.filter { $0.id != browser.spaceID }) { space in
                     Button {
                         browser.move(picked, toSpace: space.id)
@@ -1942,7 +1949,7 @@ struct TabMenu: View {
                     }
                 }
                 if browser.spaces.count > 1 { Divider() }
-                Button("New Space…") {
+                Button("New Space…", systemImage: "plus.square") {
                     browser.askForSpace { space in
                         browser.move(picked, toSpace: space.id) {
                             browser.switchSpace(to: space.id)
@@ -1953,34 +1960,35 @@ struct TabMenu: View {
             .help("Pages moved to a Space with different sign-ins reopen there.")
         }
         if browser.prefs.splitView && !browser.pickedTabsArePaired {
-            Button("Open \(count) Tabs in Split View") { browser.pairPickedTabs(focus: tab) }
+            Button("Open \(count) Tabs in Split View", systemImage: "rectangle.split.2x1") { browser.pairPickedTabs(focus: tab) }
                 .disabled(browser.pickedSplit == nil)
         }
         // Into a window already open, as Move to Window lists them.
         let others = Browsers.all.filter { $0 !== browser && $0.isOpen && !$0.isPopup && $0.profileID == browser.profileID }
         if !others.isEmpty, picked.allSatisfy({ $0.pin == nil && !$0.bench }) {
-            Menu("Move to Window") {
+            Menu("Move to Window", systemImage: "macwindow.on.rectangle") {
                 ForEach(Array(others.enumerated()), id: \.offset) { _, other in
-                    Button(other.windowName) { for each in picked { browser.moveToWindow(each, other) } }
+                    Button(other.windowName, systemImage: "macwindow") { for each in picked { browser.moveToWindow(each, other) } }
                 }
             }
         }
         Divider()
-        Button("Copy Addresses") { browser.copySelectedTabLinks() }
+        Button("Copy Addresses", systemImage: "doc.on.doc") { browser.copySelectedTabLinks() }
             .disabled(browser.selectedTabLinkCount == 0)
         // Unmute when every one is muted; otherwise the ones still playing
         // are muted and the rest left as they are.
         let muted = picked.allSatisfy(\.muted)
-        Button(muted ? "Unmute \(count) Tabs" : "Mute \(count) Tabs") {
+        Button(muted ? "Unmute \(count) Tabs" : "Mute \(count) Tabs",
+               systemImage: muted ? "speaker.wave.2" : "speaker.slash") {
             for each in picked where each.muted == muted { each.toggleMute() }
         }
-        Button("Put \(count) Tabs to Sleep") {
+        Button("Put \(count) Tabs to Sleep", systemImage: "bed.double") {
             for each in picked where browser.awake(because: each) == nil { browser.sleep(each) }
         }
         .disabled(picked.allSatisfy { browser.awake(because: $0) != nil })
         Divider()
-        Button("Close \(count) Tabs") { browser.closePickedTabs() }
-        Button("Close Other Tabs") { browser.closeOthers(but: picked) }
+        Button("Close \(count) Tabs", systemImage: "xmark") { browser.closePickedTabs() }
+        Button("Close Other Tabs", systemImage: "xmark.circle") { browser.closeOthers(but: picked) }
             .disabled(browser.tabs.count <= count)
     }
 
@@ -1989,21 +1997,21 @@ struct TabMenu: View {
     @ViewBuilder
     private func pickedFolderMenu(_ picked: [Tab]) -> some View {
         if browser.prefs.showsPinFolders && picked.allSatisfy({ browser.takesFolder($0) }), let first = picked.first {
-            Button("New Folder with \(picked.count) Pins") {
+            Button("New Folder with \(picked.count) Pins", systemImage: "folder.badge.plus") {
                 browser.undoableMove {
                     if let made = browser.newPinFolder(holding: first) { browser.movePins(picked, into: made) }
                 }
             }
             let folders = browser.pinFolders
             if !folders.isEmpty {
-                Menu("Move to Folder") {
+                Menu("Move to Folder", systemImage: "folder") {
                     ForEach(PinFolderMenu.entries(folders), id: \.folder.id) { entry in
-                        Button(entry.title) { browser.movePins(picked, into: entry.folder.id) }
+                        Button(entry.title, systemImage: "folder") { browser.movePins(picked, into: entry.folder.id) }
                             .disabled(picked.allSatisfy { $0.pinFolder == entry.folder.id })
                     }
                     if picked.contains(where: { $0.pinFolder != nil }) {
                         Divider()
-                        Button("Remove from Folder") { browser.movePins(picked, into: nil) }
+                        Button("Remove from Folder", systemImage: "folder.badge.minus") { browser.movePins(picked, into: nil) }
                     }
                 }
             }
@@ -2016,16 +2024,17 @@ struct TabMenu: View {
         let rows = browser.prefs.showsPinRows
         if tab.pin == nil {
             if browser.pinnableSplit(tab) != nil {
-                Button("Pin Split View") { browser.pin(tab) }
+                Button("Pin Split View", systemImage: "pin") { browser.pin(tab) }
             } else {
-                Button("Pin Tab") { browser.pin(tab, listed: true) }
+                Button("Pin Tab", systemImage: "pin") { browser.pin(tab, listed: true) }
                     .disabled(!tab.isWeb || tab.shy)
-                Button("Add to Essentials") { browser.pin(tab, listed: false) }
+                Button("Add to Essentials", systemImage: "square.grid.2x2") { browser.pin(tab, listed: false) }
                     .disabled(!tab.isWeb || tab.shy)
             }
         } else {
             if rows && browser.pinnedPair(of: tab) == nil {
-                Button(tab.listed ? "Move to Essentials" : "Move to Pinned Tabs") {
+                Button(tab.listed ? "Move to Essentials" : "Move to Pinned Tabs",
+                       systemImage: tab.listed ? "square.grid.2x2" : "pin") {
                     browser.setListed(tab, !tab.listed)
                 }
             }
@@ -2034,21 +2043,21 @@ struct TabMenu: View {
             // New Live Folder… on a square too, where it lands at the top
             // of the rows: it holds a feed, not this pin.
             if browser.prefs.showsPinFolders && !browser.takesFolder(tab) {
-                Button("New Live Folder…") { LiveFolders.ask(for: browser, in: nil) }
+                Button("New Live Folder…", systemImage: "dot.radiowaves.left.and.right") { LiveFolders.ask(for: browser, in: nil) }
             }
             if browser.prefs.showsPinFolders && browser.takesFolder(tab) {
-                Button("New Folder") { browser.undoableMove { browser.newPinFolder(holding: tab) } }
-                Button("New Live Folder…") { LiveFolders.ask(for: browser, in: tab.pinFolder) }
+                Button("New Folder", systemImage: "folder.badge.plus") { browser.undoableMove { browser.newPinFolder(holding: tab) } }
+                Button("New Live Folder…", systemImage: "dot.radiowaves.left.and.right") { LiveFolders.ask(for: browser, in: tab.pinFolder) }
                 let folders = browser.pinFolders
                 if !folders.isEmpty {
-                    Menu("Move to Folder") {
+                    Menu("Move to Folder", systemImage: "folder") {
                         ForEach(PinFolderMenu.entries(folders), id: \.folder.id) { entry in
-                            Button(entry.title) { browser.movePin(tab, into: entry.folder.id) }
+                            Button(entry.title, systemImage: "folder") { browser.movePin(tab, into: entry.folder.id) }
                                 .disabled(tab.pinFolder == entry.folder.id)
                         }
                         if tab.pinFolder != nil {
                             Divider()
-                            Button("Remove from Folder") { browser.movePin(tab, into: nil) }
+                            Button("Remove from Folder", systemImage: "folder.badge.minus") { browser.movePin(tab, into: nil) }
                         }
                     }
                 }
@@ -2057,27 +2066,28 @@ struct TabMenu: View {
             // the address, so the way home a square's double-click is
             // (Browser.goHome) is here instead, while it has wandered.
             if rows && tab.listed {
-                Button("Back to Pinned Page") { browser.goHome(tab) }
+                Button("Back to Pinned Page", systemImage: "arrow.uturn.left") { browser.goHome(tab) }
                     .disabled(tab.home.map { Browser.samePage($0, tab.address) } ?? true)
             } else {
-                Button("Change Letter") { browser.editLetter(tab) }
+                Button("Change Letter", systemImage: "textformat") { browser.editLetter(tab) }
             }
-            Button("Replace Pinned Page with Current URL") { browser.rehome(tab) }
+            Button("Replace Pinned Page with Current URL", systemImage: "link.badge.plus") { browser.rehome(tab) }
                 .disabled(!tab.isWeb || tab.home.map { Browser.samePage($0, tab.address) } ?? false)
             // A pinned pair can't be shared: a shared pin lives in every space,
             // but the pair's partner wouldn't — one would stay here, breaking
             // the pair in every other space.
             if browser.prefs.showsSharedPins, browser.pinnedPair(of: tab) == nil {
-                Button(tab.everywhere ? "Only in This Space" : "Keep in Every Space") {
+                Button(tab.everywhere ? "Only in This Space" : "Keep in Every Space",
+                       systemImage: tab.everywhere ? "square.dashed" : "globe") {
                     if tab.everywhere { browser.keepHere(tab) } else { browser.shareEverywhere(tab) }
                 }
             }
-            Button(tab.listed ? "Unpin Tab" : "Remove from Essentials") { browser.unpin(tab) }
+            Button(tab.listed ? "Unpin Tab" : "Remove from Essentials", systemImage: "pin.slash") { browser.unpin(tab) }
             // Away for good in one go, where Unpin, finding the row and its
             // × took three (#834); ⇧⌘T brings it back as a tab. A pinned
             // pair goes together, so Delete on either is Close Both Pages
             // with its pins taken off (see unpin).
-            Button("Delete") {
+            Button("Delete", systemImage: "trash", role: .destructive) {
                 let members = browser.pinnedPair(of: tab)
                     .map { pair in pair.tabs.compactMap { id in browser.tabs.first { $0.id == id } } }
                     ?? [tab]
@@ -2090,7 +2100,7 @@ struct TabMenu: View {
         // A shared pin is in every space already: nowhere to move it.
         if browser.prefs.usesSpaces, !tab.bench, !tab.everywhere,
            tab.address.flatMap({ Browser.extensionHost(of: $0) }) == nil {
-            Menu("Move to Space") {
+            Menu("Move to Space", systemImage: "arrow.right.square") {
                 ForEach(browser.spaces.filter { $0.id != browser.spaceID }) { space in
                     Button {
                         browser.move(tab, toSpace: space.id)
@@ -2099,7 +2109,7 @@ struct TabMenu: View {
                     }
                 }
                 if browser.spaces.count > 1 { Divider() }
-                Button("New Space…") {
+                Button("New Space…", systemImage: "plus.square") {
                     browser.askForSpace { space in
                         browser.move(tab, toSpace: space.id) {
                             browser.switchSpace(to: space.id)
@@ -2115,9 +2125,9 @@ struct TabMenu: View {
            let site = tab.address.flatMap(SpaceRoutes.site(of:)) {
             let space = browser.space
             if browser.prefs.spaceRoutes.contains(SpaceRoute(site: site, space: space.id)) {
-                Button("Stop Opening \(site) in \(space.name)") { SpaceRoutes.remove(site) }
+                Button("Stop Opening \(site) in \(space.name)", systemImage: "arrow.uturn.backward.square") { SpaceRoutes.remove(site) }
             } else {
-                Button("Always Open \(site) in \(space.name)") { SpaceRoutes.set(site, to: space.id) }
+                Button("Always Open \(site) in \(space.name)", systemImage: "arrow.triangle.branch") { SpaceRoutes.set(site, to: space.id) }
             }
         }
         if browser.prefs.splitView {
@@ -2160,7 +2170,7 @@ struct TabMenu: View {
                     Button("Move to New Window", systemImage: "macwindow.badge.plus") { browser.moveToWindow(tab, nil) }
                         .disabled(browser.tabs.count < 2)
                     ForEach(Array(others.enumerated()), id: \.offset) { _, other in
-                        Button("Move to \(other.windowName)") { browser.moveToWindow(tab, other) }
+                        Button("Move to \(other.windowName)", systemImage: "macwindow") { browser.moveToWindow(tab, other) }
                     }
                 }
                 Divider()
@@ -2208,12 +2218,12 @@ struct TabMenu: View {
         }
         .disabled(!tab.isWeb)
         Menu("Copy Link As…", systemImage: "link") {
-            Button("Markdown Link") {
+            Button("Markdown Link", systemImage: "doc.richtext") {
                 browser.select(tab)
                 browser.copyMarkdownLink()
             }
             .disabled(!tab.isWeb)
-            Button("Clean Link") {
+            Button("Clean Link", systemImage: "sparkles") {
                 browser.select(tab)
                 browser.copyCleanLink()
             }
@@ -2244,9 +2254,10 @@ struct TabMenu: View {
         } else {
             Button("Close Tab", systemImage: "xmark", action: close)
         }
-        Button("Close Other Tabs") { browser.closeOthers(but: tab) }
+        Button("Close Other Tabs", systemImage: "xmark.circle") { browser.closeOthers(but: tab) }
             .disabled(browser.tabs.count < 2)
-        Button(browser.prefs.sidebar ? "Close Tabs Below" : "Close Tabs to the Right") { browser.closeTabsBelow(tab) }
+        Button(browser.prefs.sidebar ? "Close Tabs Below" : "Close Tabs to the Right",
+               systemImage: browser.prefs.sidebar ? "arrow.down.square" : "arrow.right.square") { browser.closeTabsBelow(tab) }
             .disabled(browser.tabsBelow(tab).isEmpty)
         // ⌘⇧T, and the History menu's Recently Closed, where few think to
         // look for it: here too, where tabs are closed.

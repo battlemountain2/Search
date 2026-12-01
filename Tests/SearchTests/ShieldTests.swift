@@ -131,4 +131,31 @@ final class ShieldTests: XCTestCase {
         let list = try await store.compileContentRuleList(forIdentifier: "fixture", encodedContentRuleList: json)
         XCTAssertNotNil(list)
     }
+
+    func testFallbackKeepsExceptionsWithEachSurvivingBlock() async throws {
+        let folder = FileManager.default.temporaryDirectory.appendingPathComponent("shield-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let store = try XCTUnwrap(WKContentRuleListStore(url: folder))
+        func rule(_ pattern: String, _ action: String = "block") -> [String: Any] {
+            ["trigger": ["url-filter": pattern], "action": ["type": action]]
+        }
+
+        let firstBlock = rule("assets")
+        let rejectedBlock = rule("(")
+        let lastBlock = rule("video")
+        let exception = rule("allowed", "ignore-previous-rules")
+        let original = try XCTUnwrap(ShieldLists.Chunk(rules: [firstBlock, rejectedBlock, lastBlock, exception]))
+        let expectedFirst = try XCTUnwrap(ShieldLists.Chunk(rules: [firstBlock, exception]))
+        let expectedLast = try XCTUnwrap(ShieldLists.Chunk(rules: [lastBlock, exception]))
+
+        let compiled = await ShieldLists.compileResilient(original, store: store)
+        XCTAssertEqual(compiled.map { $0.0.identifier }, [expectedFirst.identifier, expectedLast.identifier])
+        XCTAssertEqual(compiled.map { $0.1 }, [2, 2])
+
+        let rejectedException = rule("(", "ignore-previous-rules")
+        let unsafe = try XCTUnwrap(ShieldLists.Chunk(rules: [firstBlock, lastBlock, rejectedException]))
+        let skipped = await ShieldLists.compileResilient(unsafe, store: store)
+        XCTAssertTrue(skipped.isEmpty)
+    }
 }

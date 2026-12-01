@@ -465,10 +465,16 @@ final class LittleWindow: NSObject, NSWindowDelegate {
     /// Its page's address on the pasteboard, plain or as a Markdown link,
     /// said at the foot of the window as the browser's window says it.
     private func copy(markdown: Bool) {
-        guard let url = tab.address else { return }
+        guard let rawUrl = tab.address else { return }
+        let clean = Shared.prefs.autoCleanUrl
+        let url = clean ? CleanLink.clean(rawUrl) : rawUrl
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(markdown ? Browser.markdownLink(tab.label, url) : url.absoluteString, forType: .string)
-        note.say(markdown ? "Link copied" : "Address copied")
+        if markdown {
+            note.say("Link copied")
+        } else {
+            note.say(clean && url != rawUrl ? "Clean address copied" : "Address copied")
+        }
     }
 
     /// Pinned in front of every other app's windows, or floating normally.
@@ -519,6 +525,7 @@ final class LittleWindow: NSObject, NSWindowDelegate {
 
         window.setFrameOrigin(origin)
         rememberFrame()
+        Haptics.tap()
         switch corner {
         case .topLeft: note.say("Snapped Top-Left")
         case .topRight: note.say("Snapped Top-Right")

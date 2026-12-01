@@ -391,6 +391,9 @@ struct SettingsPanel: View {
             }
         case .privacy:
             groups(of: page)
+            GroupBlock(title: "Shield Filter Lists & Scriptlets", icon: "shield.checkered") {
+                Card { ShieldListsSettings(prefs: prefs) }
+            }
             GroupBlock(title: "Proxy", icon: "network") {
                 ProxySettings()
             }
@@ -1318,6 +1321,123 @@ private struct ShieldTroubleBanner: View {
                 Pill("Try again") { shield.compile() }
             }
             .under()
+        }
+    }
+}
+
+private struct ShieldListsSettings: View {
+    @ObservedObject var prefs: Preferences
+    @ObservedObject private var shield = Shield.shared
+    @State private var customDraft: String
+    @State private var savedNote: String?
+
+    init(prefs: Preferences) {
+        self.prefs = prefs
+        _customDraft = State(initialValue: prefs.shieldCustomFilters)
+    }
+
+    private var statusLine: String {
+        let count = shield.totalRuleCount.formatted()
+        let updated = shield.lastUpdated.map { " · Updated \($0.formatted(.relative(presentation: .named)))" } ?? ""
+        return "\(count) rules active\(updated)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SettingRow(
+                icon: "list.bullet.rectangle",
+                title: "uBlock & EasyList Filter Packs",
+                detail: shield.listUpdating ? "Downloading and compiling filter lists…" : statusLine
+            ) {
+                HStack(spacing: 8) {
+                    Pill(shield.listUpdating ? "Updating…" : "Update Lists") {
+                        shield.loadFilterLists(forceFetch: true)
+                    }
+                    .disabled(shield.listUpdating || !prefs.shieldEnhanced)
+                    Switch(on: $prefs.shieldEnhanced)
+                }
+            }
+            .onChange(of: prefs.shieldEnhanced) { _, _ in shield.loadFilterLists(forceFetch: false) }
+
+            Rule()
+            SettingRow(
+                icon: "wand.and.stars",
+                title: "Page Scriptlets & Sponsored Feed Cleaner",
+                detail: "Defuses anti-adblock checks, popunder bursts, and promoted posts on X, LinkedIn, and Reddit"
+            ) {
+                Switch(on: $prefs.shieldScriptlets)
+            }
+
+            if prefs.shieldEnhanced {
+                Rule()
+                listToggle("uBlock Origin Filters", detail: "Core uBO network and cosmetic rules", binding: $prefs.shieldListUBlock)
+                Rule()
+                listToggle("EasyList (Ads)", detail: "Primary web ad-blocking filter list", binding: $prefs.shieldListEasyList)
+                Rule()
+                listToggle("EasyPrivacy (Trackers)", detail: "Blocks analytics, beacons, and tracking scripts", binding: $prefs.shieldListEasyPrivacy)
+                Rule()
+                listToggle("Peter Lowe's Ad & Tracking List", detail: "Compact host-level ad and tracker server list", binding: $prefs.shieldListPeterLowe)
+                Rule()
+                listToggle("uBO Cookie & Annoyance Filters", detail: "Hides cookie banners, newsletter overlays, and prompts", binding: $prefs.shieldListAnnoyances)
+
+                Rule()
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Custom Filters")
+                                .font(.system(size: 13))
+                                .foregroundStyle(Palette.ink)
+                            Text("Standard uBO/ABP rules, one per line: ||domain.com^, @@||allow.com^, example.com##.banner")
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        Spacer(minLength: 12)
+                        if let savedNote {
+                            Text(savedNote)
+                                .font(.system(size: 11.5))
+                                .foregroundStyle(Palette.muted)
+                        }
+                        Pill("Apply", filled: customDraft != prefs.shieldCustomFilters) {
+                            prefs.shieldCustomFilters = customDraft
+                            shield.loadFilterLists(forceFetch: false)
+                            savedNote = "Applied"
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { savedNote = nil }
+                        }
+                        .disabled(customDraft == prefs.shieldCustomFilters)
+                    }
+                    TextEditor(text: $customDraft)
+                        .font(.system(size: 11.5, design: .monospaced))
+                        .scrollContentBackground(.hidden)
+                        .padding(8)
+                        .frame(minHeight: 74, maxHeight: 130)
+                        .background(Palette.wash, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(Palette.hairline, lineWidth: 1))
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+        }
+        .disabled(!prefs.shielded)
+        .opacity(prefs.shielded ? 1 : 0.5)
+    }
+
+    private func listToggle(_ title: String, detail: String, binding: Binding<Bool>) -> some View {
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5))
+                    .foregroundStyle(Palette.ink)
+                Text(detail)
+                    .font(.system(size: 11.5))
+                    .foregroundStyle(Palette.muted)
+            }
+            Spacer(minLength: 12)
+            Switch(on: binding)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .onChange(of: binding.wrappedValue) { _, _ in
+            shield.loadFilterLists(forceFetch: false)
         }
     }
 }

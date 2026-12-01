@@ -558,7 +558,7 @@ enum PWAInstaller {
         }
 
         // 3. Look in build folder (.build/out/Products/Release/PWARunner)
-        let localBuild = URL(fileURLWithPath: "/Users/bry/.gemini/antigravity/scratch/Search/.build/out/Products/Release/PWARunner")
+        let localBuild = URL(fileURLWithPath: "/Users/bry/Projects/Search/.build/out/Products/Release/PWARunner")
         if fileManager.fileExists(atPath: localBuild.path) {
             return localBuild
         }

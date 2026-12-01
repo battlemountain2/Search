@@ -212,7 +212,7 @@ private struct SplitTabHalf: View {
         return titleRoom - AtRestLine.besideName(said, size: 12) >= Metrics.tabTitleRoom ? said : nil
     }
     private var atRest: Bool { rest != nil }
-    private var dim: Bool { prefs.dimsSleepingTabs && tab.asleep && !focused && !hovering }
+    private var dim: Bool { prefs.dimsSleepingTabs && tab.asleep && !focused }
 
     private var laidOut: some View {
         row

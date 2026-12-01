@@ -1009,7 +1009,13 @@ final class Tab: ObservableObject, Identifiable {
     /// has a name and an address in the row, and costs nothing until you go to
     /// it — which is the difference between a browser that starts in half a
     /// second with twenty tabs and one that doesn't.
-    private(set) var pending: URL?
+    private(set) var pending: URL? {
+        willSet {
+            if (newValue != nil) != (pending != nil) {
+                objectWillChange.send()
+            }
+        }
+    }
 
     /// For a tab put to sleep for not being looked at: the page's own history
     /// — the back list, the page, where it was scrolled to — handed to the
@@ -1465,6 +1471,8 @@ final class Tab: ObservableObject, Identifiable {
         // (see YouTubeAds.swift). Every frame; each script does nothing in a
         // frame that isn't YouTube's.
         scripts += YouTubeAds.scripts(for: Dusk.host(of: url ?? pageAddress))
+        scripts += AdWalls.scripts(for: Dusk.host(of: url ?? pageAddress))
+        scripts += ShieldScriptlets.scripts(for: Dusk.host(of: url ?? pageAddress), enabled: Shared.prefs.shieldScriptlets)
         if let ytPolish = YouTubeAds.theaterPolishScript(for: Dusk.host(of: url ?? pageAddress)) {
             scripts.append(ytPolish)
         }
@@ -2851,8 +2859,12 @@ final class PageView: WKWebView {
         // only when the page's own address has some, as Safari does.
         if let index = menu.items.firstIndex(where: { $0.identifier?.rawValue == "WKMenuItemIdentifierCopyLink" }) {
             let item = menu.items[index]
+            copyLink = (item.target, item.action)
+            if Shared.prefs.autoCleanUrl {
+                item.target = self
+                item.action = #selector(copyCleanLink(_:))
+            }
             if let clean = item.copy() as? NSMenuItem {
-                copyLink = (item.target, item.action)
                 clean.title = "Copy Clean Link"
                 clean.identifier = NSUserInterfaceItemIdentifier("SearchCopyCleanLink")
                 clean.target = self

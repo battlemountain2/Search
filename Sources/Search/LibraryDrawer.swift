@@ -1046,17 +1046,17 @@ private struct CompletedDownloadRow: View {
         }
         .contextMenu {
             if keep.stillThere {
-                Button("Open") { NSWorkspace.shared.open(keep.url) }
-                Button("Show in Finder") { loot.reveal(keep) }
+                Button("Open", systemImage: "arrow.up.forward.square") { NSWorkspace.shared.open(keep.url) }
+                Button("Show in Finder", systemImage: "folder") { loot.reveal(keep) }
             }
             if let address = keep.address {
-                Button("Copy Address") {
+                Button("Copy Address", systemImage: "doc.on.doc") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(address, forType: .string)
                 }
             }
             Divider()
-            Button("Remove from List") { loot.forget(keep) }
+            Button("Remove from List", systemImage: "trash", role: .destructive) { loot.forget(keep) }
         }
     }
 }
@@ -1196,9 +1196,9 @@ private struct MediaGridCard: View {
             .onHover { hovering = $0 }
             .animation(Motion.quick, value: hovering)
             .contextMenu {
-                Button("Quick Preview") { open() }
-                Button("Open in New Tab") { openInTab() }
-                Button("Show in Finder") { reveal() }
+                Button("Quick Preview", systemImage: "eye") { open() }
+                Button("Open in New Tab", systemImage: "plus.square") { openInTab() }
+                Button("Show in Finder", systemImage: "folder") { reveal() }
             }
     }
 }
@@ -1386,15 +1386,15 @@ private struct HistoryRow: View {
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
         .contextMenu {
-            Button("Open in New Tab") { _ = browser.open(trace.url, foreground: true) }
-            Button("Open in Split View") {
+            Button("Open in New Tab", systemImage: "plus.square") { _ = browser.open(trace.url, foreground: true) }
+            Button("Open in Split View", systemImage: "rectangle.split.2x1") {
                 if let active = browser.active {
                     browser.openLinkBeside(trace.url, from: active, onLeft: false)
                 } else {
                     _ = browser.open(trace.url, foreground: true)
                 }
             }
-            Button("Copy Address") {
+            Button("Copy Address", systemImage: "doc.on.doc") {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(trace.url.absoluteString, forType: .string)
             }
@@ -1450,8 +1450,8 @@ private struct ArchiveGhostRow: View {
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
         .contextMenu {
-            Button("Restore Tab") { _ = browser.open(ghost.url, foreground: true) }
-            Button("Open in Split View") {
+            Button("Restore Tab", systemImage: "arrow.uturn.backward") { _ = browser.open(ghost.url, foreground: true) }
+            Button("Open in Split View", systemImage: "rectangle.split.2x1") {
                 if let active = browser.active {
                     browser.openLinkBeside(ghost.url, from: active, onLeft: false)
                 } else {
@@ -2063,45 +2063,46 @@ private struct LibraryBookmarkLineView: View {
             ))
             .contextMenu {
                 if item.isFolder {
-                    Button("Rename…") {
+                    Button("Rename…", systemImage: "pencil") {
                         draftTitle = item.label
                         renaming = true
                     }
                     if line.depth > 0 {
-                        Button("Move to Top Level") {
+                        Button("Move to Top Level", systemImage: "arrow.up.to.line") {
                             browser.bookmarks.move(item.id, into: nil)
                         }
                     }
                     Divider()
-                    Button("Delete Folder", role: .destructive) {
+                    Button("Delete Folder", systemImage: "trash", role: .destructive) {
                         browser.bookmarks.remove(item.id)
                     }
                 } else {
                     if let url = item.address {
-                        Button("Open in New Tab") { _ = browser.open(url, foreground: true) }
-                        Button("Open in Split View") {
+                        Button("Open in New Tab", systemImage: "plus.square") { _ = browser.open(url, foreground: true) }
+                        Button("Open in Split View", systemImage: "rectangle.split.2x1") {
                             if let active = browser.active {
                                 browser.openLinkBeside(url, from: active, onLeft: false)
                             } else {
                                 _ = browser.open(url, foreground: true)
                             }
                         }
-                        Button("Copy Address") {
+                        Button("Copy Address", systemImage: "doc.on.doc") {
+                            let cleaned = browser.prefs.autoCleanUrl ? CleanLink.clean(url) : url
                             NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+                            NSPasteboard.general.setString(cleaned.absoluteString, forType: .string)
                         }
                         Divider()
                     }
-                    Button("Rename…") {
+                    Button("Rename…", systemImage: "pencil") {
                         draftTitle = item.label
                         renaming = true
                     }
                     if line.depth > 0 {
-                        Button("Move to Top Level") {
+                        Button("Move to Top Level", systemImage: "arrow.up.to.line") {
                             browser.bookmarks.move(item.id, into: nil)
                         }
                     }
-                    Button("Remove Bookmark", role: .destructive) {
+                    Button("Remove Bookmark", systemImage: "trash", role: .destructive) {
                         browser.bookmarks.remove(item.id)
                     }
                 }
@@ -2342,19 +2343,19 @@ private struct ExtensionLibraryRow: View {
         .animation(Motion.quick, value: hovering)
         .contextMenu {
             if ext.enabled, let context = extensions.contexts[ext.id] {
-                Button("Open Popup") { _ = extensions.openPopup(for: context) }
+                Button("Open Popup", systemImage: "macwindow") { _ = extensions.openPopup(for: context) }
             }
-            Button(pinned ? "Unpin from Toolbar" : "Pin to Toolbar") {
+            Button(pinned ? "Unpin from Toolbar" : "Pin to Toolbar", systemImage: pinned ? "pin.slash" : "pin") {
                 extensions.setPinned(ext.id, !pinned)
             }
             if ext.enabled {
-                Button("Reload Extension") { extensions.reload(ext.id) }
+                Button("Reload Extension", systemImage: "arrow.clockwise") { extensions.reload(ext.id) }
             }
-            Button(ext.enabled ? "Disable" : "Enable") {
+            Button(ext.enabled ? "Disable" : "Enable", systemImage: ext.enabled ? "pause.circle" : "play.circle") {
                 extensions.setEnabled(ext.id, !ext.enabled)
             }
             Divider()
-            Button("Remove Extension", role: .destructive) {
+            Button("Remove Extension", systemImage: "trash", role: .destructive) {
                 extensions.remove(ext.id)
             }
         }
@@ -2469,15 +2470,15 @@ private struct SpaceLibraryCard: View {
             return true
         }
         .contextMenu {
-            Button("Switch to Space") {
+            Button("Switch to Space", systemImage: "arrow.right.circle") {
                 browser.switchSpace(to: space.id)
                 withAnimation(Motion.quick) { browser.librarySection = nil }
             }
-            Button("Rename…") {
+            Button("Rename…", systemImage: "pencil") {
                 draftName = space.name
                 renaming = true
             }
-            Menu("Colour") {
+            Menu("Colour", systemImage: "paintpalette") {
                 ForEach(Array(Spaces.colourNames.enumerated()), id: \.offset) { idx, label in
                     Button {
                         browser.setSpaceColour(space.id, to: idx)

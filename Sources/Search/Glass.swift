@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import WebKit
 
 // The window as glass, as Arc and Zen have it: the ground the page's card
 // and the column sit on lets what is behind the window through, blurred,
@@ -86,7 +87,7 @@ struct GlassGround: View {
         if prefs.glassStyle == .liquid, #available(macOS 26, *) {
             LiquidGlass()
         } else {
-            BehindWindow()
+            BehindWindow(holed: true)
         }
     }
 
@@ -116,7 +117,28 @@ struct GlassGround: View {
 /// window isn't key, as Arc keeps it: glass that turned grey whenever
 /// another app came forward would be a different window each time.
 private struct BehindWindow: NSViewRepresentable {
-    func makeNSView(context: Context) -> NSVisualEffectView {
+    var holed = false
+
+    func makeNSView(context: Context) -> NSView {
+        holed ? GlassPanes() : GlassPanes.pane()
+    }
+
+    func updateNSView(_ view: NSView, context: Context) {
+        (view as? GlassPanes)?.unsettle()
+    }
+}
+
+/// The window's glass, blurred everywhere but under an opaque active page card.
+final class GlassPanes: NSView {
+    static let inset: CGFloat = 16
+    static let calm: TimeInterval = 0.3
+
+    private let panes = (0..<4).map { _ in GlassPanes.pane() }
+    private var settleTicket = 0
+    private(set) var hole: CGRect?
+    private static let all = NSHashTable<GlassPanes>.weakObjects()
+
+    static func pane() -> NSVisualEffectView {
         let view = NSVisualEffectView()
         view.material = .underWindowBackground
         view.blendingMode = .behindWindow
@@ -124,7 +146,85 @@ private struct BehindWindow: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: NSVisualEffectView, context: Context) {}
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        for pane in panes { addSubview(pane) }
+        Self.all.add(self)
+        whole()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    static func unsettle(_ window: NSWindow?) {
+        for glass in all.allObjects where glass.window === window { glass.unsettle() }
+    }
+
+    func unsettle() {
+        settleTicket += 1
+        if hole != nil { whole() }
+        let ticket = settleTicket
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.calm) { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, ticket == self.settleTicket else { return }
+                self.cut()
+            }
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        unsettle()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        unsettle()
+    }
+
+    private func whole() {
+        hole = nil
+        panes[0].frame = bounds
+        for pane in panes.dropFirst() { pane.frame = .zero }
+    }
+
+    private func cut() {
+        guard let found = Self.opaquePage(in: window, under: self) else { whole(); return }
+        let rect = found.insetBy(dx: Self.inset, dy: Self.inset).intersection(bounds)
+        guard rect.width > 40, rect.height > 40 else { whole(); return }
+        hole = rect
+        panes[0].frame = CGRect(x: 0, y: 0, width: bounds.width, height: rect.minY)
+        panes[1].frame = CGRect(x: 0, y: rect.maxY, width: bounds.width, height: bounds.height - rect.maxY)
+        panes[2].frame = CGRect(x: 0, y: rect.minY, width: rect.minX, height: rect.height)
+        panes[3].frame = CGRect(x: rect.maxX, y: rect.minY, width: bounds.width - rect.maxX, height: rect.height)
+    }
+
+    static func opaquePage(in window: NSWindow?, under view: NSView) -> CGRect? {
+        guard let window, !window.styleMask.contains(.fullScreen), let content = window.contentView,
+              let mine = view.layer else { return nil }
+        var stages: [StageView] = []
+        func walk(_ v: NSView) {
+            if let stage = v as? StageView {
+                if !stage.isHidden, stage.frame.width > 0, stage.frame.height > 0 { stages.append(stage) }
+                return
+            }
+            for sub in v.subviews { walk(sub) }
+        }
+        walk(content)
+        guard stages.count == 1, let stage = stages.first, !stage.isHiddenOrHasHiddenAncestor,
+              stage.layer?.mask == nil, let stageLayer = stage.layer else { return nil }
+        let pages = stage.subviews.compactMap { $0 as? WKWebView }.filter { !$0.isHidden && $0.alphaValue >= 1 }
+        guard let page = pages.last, page.frame.contains(stage.bounds.insetBy(dx: 1, dy: 1)),
+              page.value(forKey: "drawsBackground") as? Bool != false else { return nil }
+        var layer: CALayer? = stageLayer
+        while let at = layer {
+            if at.opacity < 1 || at.isHidden { return nil }
+            layer = at.superlayer
+        }
+        return mine.convert(stageLayer.bounds, from: stageLayer)
+    }
 }
 
 /// The glass's kind: the Mac's frosted blur, or Liquid Glass.

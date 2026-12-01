@@ -629,6 +629,32 @@ final class Preferences: ObservableObject {
     @Published var shielded: Bool {
         didSet { store.set(shielded, forKey: "shield") }
     }
+    /// Enable external uBO / EasyList filter lists compiled into WebKit.
+    @Published var shieldEnhanced: Bool {
+        didSet { store.set(shieldEnhanced, forKey: "shield.enhanced") }
+    }
+    /// Enable uBO-style page scriptlets and anti-adblock / sponsored-post cleaners.
+    @Published var shieldScriptlets: Bool {
+        didSet { store.set(shieldScriptlets, forKey: "shield.scriptlets") }
+    }
+    @Published var shieldListUBlock: Bool {
+        didSet { store.set(shieldListUBlock, forKey: "shield.list.ublock") }
+    }
+    @Published var shieldListEasyList: Bool {
+        didSet { store.set(shieldListEasyList, forKey: "shield.list.easylist") }
+    }
+    @Published var shieldListEasyPrivacy: Bool {
+        didSet { store.set(shieldListEasyPrivacy, forKey: "shield.list.easyprivacy") }
+    }
+    @Published var shieldListPeterLowe: Bool {
+        didSet { store.set(shieldListPeterLowe, forKey: "shield.list.peterlowe") }
+    }
+    @Published var shieldListAnnoyances: Bool {
+        didSet { store.set(shieldListAnnoyances, forKey: "shield.list.annoyances") }
+    }
+    @Published var shieldCustomFilters: String {
+        didSet { store.set(shieldCustomFilters, forKey: "shield.customFilters") }
+    }
     /// Settings › Privacy › Prevent cross-site tracking, turned off: WebKit's
     /// tracking prevention off, as Safari's same switch does (see
     /// Store.keepsSignIns). On unless turned off.
@@ -1529,6 +1555,14 @@ final class Preferences: ObservableObject {
         tabClickAddressOnly = store.bool(forKey: "tabs.clickAddressOnly")
         tabClickKeepsName = store.bool(forKey: "tabs.clickKeepsName")
         shielded = store.object(forKey: "shield") as? Bool ?? true
+        shieldEnhanced = store.object(forKey: "shield.enhanced") as? Bool ?? true
+        shieldScriptlets = store.object(forKey: "shield.scriptlets") as? Bool ?? true
+        shieldListUBlock = store.object(forKey: "shield.list.ublock") as? Bool ?? true
+        shieldListEasyList = store.object(forKey: "shield.list.easylist") as? Bool ?? true
+        shieldListEasyPrivacy = store.object(forKey: "shield.list.easyprivacy") as? Bool ?? true
+        shieldListPeterLowe = store.object(forKey: "shield.list.peterlowe") as? Bool ?? true
+        shieldListAnnoyances = store.object(forKey: "shield.list.annoyances") as? Bool ?? false
+        shieldCustomFilters = store.string(forKey: "shield.customFilters") ?? ""
         let keeps = store.bool(forKey: "sites.keep")
         keepsSignIns = keeps
         // Before the first page is loaded into the store.

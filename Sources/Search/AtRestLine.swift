@@ -91,6 +91,7 @@ struct TitleAtRest: View {
     /// the top a lock says the first and the site alone stands for the host.
     let roomy: Bool
     var dim = false
+    var weight: Font.Weight = .regular
     /// The tab it is on, for a row drawn for the bench (RecordsTitle).
     var record: UUID? = nil
 
@@ -99,7 +100,7 @@ struct TitleAtRest: View {
     var body: some View {
         ZStack(alignment: .leading) {
             Text(label)
-                .font(.system(size: size))
+                .font(.system(size: size, weight: weight))
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .foregroundStyle(colour)

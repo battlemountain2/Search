@@ -469,6 +469,7 @@ final class StageView: NSView {
         super.layout()
         applyCard()
         settle()
+        GlassPanes.unsettle(window)
     }
 
     /// A key the page didn't use, stopped here. WebKit gives such a key back

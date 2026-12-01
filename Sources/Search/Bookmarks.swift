@@ -1148,27 +1148,27 @@ struct BookmarkOutline: View {
             .onHover { hovering = $0 }
             .contextMenu {
                 if let open {
-                    Button("Open", action: open)
+                    Button("Open", systemImage: "arrow.up.forward.square", action: open)
                     Divider()
                 }
-                Button("Rename…", action: rename)
+                Button("Rename…", systemImage: "pencil", action: rename)
                 if let newFolder {
-                    Button("New Folder Inside…", action: newFolder)
+                    Button("New Folder Inside…", systemImage: "folder.badge.plus", action: newFolder)
                 }
-                Menu("Move to") {
-                    Button("Top Level", action: { moveTo(nil) })
+                Menu("Move to", systemImage: "folder") {
+                    Button("Top Level", systemImage: "arrow.up.to.line", action: { moveTo(nil) })
                     let targets = moveTargets()
                     if !targets.isEmpty {
                         Divider()
                         ForEach(targets, id: \.node.id) { target in
-                            Button(String(repeating: "   ", count: target.depth) + target.node.title) {
+                            Button(String(repeating: "   ", count: target.depth) + target.node.title, systemImage: "folder") {
                                 moveTo(target.node.id)
                             }
                         }
                     }
                 }
                 Divider()
-                Button("Remove", role: .destructive, action: remove)
+                Button("Remove", systemImage: "trash", role: .destructive, action: remove)
             }
             .animation(Motion.quick, value: hovering)
             .animation(Motion.quick, value: dragging)
@@ -1628,8 +1628,8 @@ struct BookmarksPanel: View {
             .onTapGesture { open?() ?? show() }
             .onHover { hovering = $0 }
             .contextMenu {
-                if let open { Button("Open", action: open) }
-                Button("Show in Folder", action: show)
+                if let open { Button("Open", systemImage: "arrow.up.forward.square", action: open) }
+                Button("Show in Folder", systemImage: "folder", action: show)
             }
             .animation(Motion.quick, value: hovering)
         }

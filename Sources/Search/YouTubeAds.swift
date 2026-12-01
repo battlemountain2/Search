@@ -255,6 +255,53 @@ enum YouTubeAds {
               } }).sendBeacon;
             }
           } catch (e) {}
+          // YouTube's player can be told, by an experiment flag, to count
+          // a pre-roll the server streams (SABR) as a blocker when the
+          // player's data has no pre-roll in its schedule — which is what
+          // taking the schedule out above leaves (b485e332 base.js: the
+          // m.p_ check under html5_enable_t1_enf_on_sabr). The flag is
+          // turned off where YouTube's own config holds it, so the player
+          // skips that check rather than failing it. Nothing else in the
+          // config is touched.
+          var sabr = 'html5_enable_t1_enf_on_sabr';
+          function quiet(d) {
+            try {
+              var configs = plain(d) && d.WEB_PLAYER_CONTEXT_CONFIGS;
+              if (plain(configs)) {
+                for (var k in configs) {
+                  var c = configs[k];
+                  if (plain(c) && typeof c.serializedExperimentFlags === 'string' && c.serializedExperimentFlags.indexOf(sabr + '=true') >= 0)
+                    c.serializedExperimentFlags = c.serializedExperimentFlags.split(sabr + '=true').join(sabr + '=false');
+                }
+              }
+              var flags = plain(d) && d.EXPERIMENT_FLAGS;
+              if (plain(flags) && flags[sabr] === true) flags[sabr] = false;
+            } catch (e) {}
+          }
+          // The page's `var ytcfg = {d, get, set}` goes through this setter;
+          // its set() is wrapped so each value set is looked at once set.
+          try {
+            if (!apply(owns, window, ['ytcfg'])) {
+              var cfg;
+              define(window, 'ytcfg', {
+                get: function () { return cfg; },
+                set: function (value) {
+                  cfg = value;
+                  try {
+                    if (plain(value) && typeof value.set === 'function' && typeof value.d === 'function') {
+                      var set = value.set, d = value.d;
+                      value.set = ({ set() {
+                        var result = apply(set, this, arguments);
+                        try { quiet(apply(d, value, [])); } catch (e) {}
+                        return result;
+                      } }).set;
+                    }
+                  } catch (e) {}
+                },
+                enumerable: true, configurable: true
+              });
+            }
+          } catch (e) {}
           // The first page's data is a script's `var ytInitial… = {…}`: a
           // setter already there is what that assignment goes through.
           var cutFirst = false;
@@ -309,8 +356,8 @@ enum YouTubeAds {
         """
     }
 
-    /// In Search's world: an ad that plays all the same goes by muted and
-    /// fast, and the video comes back as it was.
+    /// In Search's world: an ad that plays all the same goes by muted, at
+    /// its own speed, and the video's sound comes back as it was.
     static func skipper(hosts: [String]) -> String {
         """
         (function () {
@@ -326,14 +373,11 @@ enum YouTubeAds {
             try {
               if (ad) {
                 if (!was) {
-                  was = { muted: video.muted, rate: video.playbackRate };
-                  held.set(video, was);
+                  held.set(video, { muted: video.muted });
                   video.muted = true;
                 }
-                if (video.playbackRate !== 16) video.playbackRate = 16;
               } else if (was) {
                 held.delete(video);
-                video.playbackRate = was.rate;
                 video.muted = was.muted;
               }
             } catch (e) {}

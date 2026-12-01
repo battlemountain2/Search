@@ -103,52 +103,44 @@ struct SplitStage: View {
     }
 }
 
-/// A page's two sides while a tab is carried over it: the bands that split
-/// it, as wide as TabDrag reads them, tinted with the accent colour and
-/// outlined so they show on any page, white or dark, and the page shows
-/// through. Over the middle, letting go splits nothing; this says so before
-/// it happens.
+/// Whisper-quiet edge indicators while dragging a tab over a page, signaling
+/// that either edge accepts a split drop without cluttering the page.
 struct SplitDropHint: View {
     let width: CGFloat
 
     var body: some View {
         HStack(spacing: 0) {
-            edge
+            edgeIndicator
             Spacer(minLength: 0)
-            edge
+            edgeIndicator
         }
+        .padding(.horizontal, 8)
     }
 
-    private var edge: some View {
-        SplitDropMark(emphasis: false) {
-            Image(systemName: "rectangle.split.2x1")
-                .font(.system(size: 15, weight: .medium))
-        }
-        .padding(6)
-        .frame(width: TabDrag.band(for: width))
+    private var edgeIndicator: some View {
+        Capsule(style: .continuous)
+            .fill(Color.accentColor.opacity(0.38))
+            .frame(width: 4, height: 72)
     }
 }
 
-/// A place a carried tab would go, seen on any page: an accent tint, an
-/// accent outline, and a thin dark and light rim around it that one or the
-/// other of shows against whatever the page is. `emphasis`: where it will go,
-/// not only where it could.
+/// Clean translucent drop target card used for Split View drag previews.
 struct SplitDropMark<Label: View>: View {
     let emphasis: Bool
     @ViewBuilder let label: () -> Label
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
         ZStack {
-            shape.fill(Color.accentColor.opacity(emphasis ? 0.22 : 0.14))
-            shape.strokeBorder(Color.black.opacity(0.28), lineWidth: emphasis ? 4.5 : 3.5)
-            shape.strokeBorder(Color.white.opacity(0.7), lineWidth: emphasis ? 3.5 : 2.5)
-            shape.strokeBorder(Color.accentColor.opacity(emphasis ? 1 : 0.85), lineWidth: emphasis ? 2.5 : 1.5)
+            shape.fill(Color.accentColor.opacity(emphasis ? 0.12 : 0.06))
+            shape.strokeBorder(Color.accentColor.opacity(emphasis ? 0.72 : 0.35), lineWidth: emphasis ? 1.5 : 1)
             label()
-                .foregroundStyle(Color.accentColor)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 5)
-                .background(Capsule(style: .continuous).fill(Palette.ground.opacity(0.85)))
+                .foregroundStyle(Color.primary)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.regularMaterial, in: Capsule(style: .continuous))
+                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75))
+                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
         }
     }
 }
@@ -288,33 +280,30 @@ private struct SplitDropPreview: View {
     }
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 8) {
             ForEach(places, id: \.id) { place in
                 half(title: place.title, proposed: place.proposed)
             }
         }
         .padding(10)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Palette.ground.opacity(0.12))
     }
 
     private func half(title: String, proposed: Bool) -> some View {
-        let name = Text(title.isEmpty ? "New Tab" : title)
-            .font(.system(size: 13, weight: proposed ? .semibold : .regular))
-            .lineLimit(1)
-        return ZStack {
+        ZStack {
             if proposed {
-                // Where the carried tab goes: tinted and outlined, on any page.
-                SplitDropMark(emphasis: true) { name }
-                    .padding(6)
+                SplitDropMark(emphasis: true) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "rectangle.split.2x1")
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(Color.accentColor)
+                        Text(preview.side == .left ? "Split Left" : "Split Right")
+                            .font(.system(size: 12, weight: .medium))
+                    }
+                }
             } else {
-                // The page that stays: veiled, so the carried one stands out.
-                Rectangle().fill(Palette.ground.opacity(0.55))
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Palette.ink.opacity(0.14), lineWidth: 1)
-                    .padding(6)
-                name.foregroundStyle(Palette.ink.opacity(0.55))
-                    .padding(.horizontal, 20)
+                // Keep the existing page clear and readable so the user sees where the split lands.
+                Color.clear
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -400,6 +389,7 @@ private struct EdgeURLDropNSView: NSViewRepresentable {
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
             guard extractURL(from: sender) != nil else { return [] }
             onTargetChange?(true)
+            Haptics.tap()
             return .copy
         }
 
@@ -410,6 +400,7 @@ private struct EdgeURLDropNSView: NSViewRepresentable {
         override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
             onTargetChange?(false)
             guard let url = extractURL(from: sender) else { return false }
+            Haptics.click()
             DispatchQueue.main.async { [weak self] in self?.onDropURL?(url) }
             return true
         }

@@ -117,13 +117,15 @@ struct BookmarksBar: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .contextMenu {
-            Button("New Folder…") { bookmarks.askNewFolder(in: nil) }
+            Button("New Folder…", systemImage: "folder.badge.plus") { bookmarks.askNewFolder(in: nil) }
             Divider()
-            Toggle("Show Icons Only", isOn: Binding(
+            Toggle(isOn: Binding(
                 get: { browser.prefs.bookmarksIconsOnly },
-                set: { browser.prefs.bookmarksIconsOnly = $0 }))
-            Button("Show Bookmarks…") { browser.bookmarking = true }
-            Toggle("Show on New Tab Only", isOn: Binding(
+                set: { browser.prefs.bookmarksIconsOnly = $0 })) {
+                Label("Show Icons Only", systemImage: "square.grid.2x2")
+            }
+            Button("Show Bookmarks…", systemImage: "book") { browser.bookmarking = true }
+            Toggle(isOn: Binding(
                 get: { browser.prefs.bookmarksBarOnNewTab || browser.prefs.bookmarksNewTabOnly },
                 set: { on in
                     withAnimation(Motion.glide) {
@@ -132,9 +134,11 @@ struct BookmarksBar: View {
                         if on { browser.prefs.bookmarksBar = false }
                     }
                 }
-            ))
+            )) {
+                Label("Show on New Tab Only", systemImage: "plus.rectangle")
+            }
             Divider()
-            Button("Hide Bookmarks Bar") {
+            Button("Hide Bookmarks Bar", systemImage: "eye.slash") {
                 withAnimation(Motion.glide) {
                     browser.prefs.bookmarksBar = false
                     browser.prefs.bookmarksBarOnNewTab = false
@@ -265,50 +269,51 @@ struct BookmarkActions: View {
 
     @ViewBuilder
     func bookmarkMenu(_ node: Bookmark, _ url: URL) -> some View {
-        Button("Open in New Tab") { browser.pickBookmark(url, inNewTab: true) }
-        Button("Open in New Window") { browser.openInNewWindow([url]) }
+        Button("Open in New Tab", systemImage: "plus.square") { browser.pickBookmark(url, inNewTab: true) }
+        Button("Open in New Window", systemImage: "macwindow") { browser.openInNewWindow([url]) }
         if browser.prefs.splitView {
-            Button("Open in Split View") { browser.openInSplit(url) }
+            Button("Open in Split View", systemImage: "rectangle.split.2x1") { browser.openInSplit(url) }
         }
-        Button("Open in Private Tab") { browser.openShy(url) }
+        Button("Open in Private Tab", systemImage: "eye.slash") { browser.openShy(url) }
         Divider()
-        Button("Rename…") { bookmarks.askRename(node) }
-        Button("Edit Address…") { bookmarks.askAddress(node) }
-        Button("Copy Link") {
+        Button("Rename…", systemImage: "pencil") { bookmarks.askRename(node) }
+        Button("Edit Address…", systemImage: "link") { bookmarks.askAddress(node) }
+        Button("Copy Link", systemImage: "doc.on.doc") {
+            let cleaned = browser.prefs.autoCleanUrl ? CleanLink.clean(url) : url
             NSPasteboard.general.clearContents()
-            NSPasteboard.general.setString(url.absoluteString, forType: .string)
+            NSPasteboard.general.setString(cleaned.absoluteString, forType: .string)
         }
         Divider()
         moveMenu(node)
-        Button("Remove", role: .destructive) { bookmarks.askRemove(node) }
+        Button("Remove", systemImage: "trash", role: .destructive) { bookmarks.askRemove(node) }
     }
 
     @ViewBuilder
     func folderMenu(_ node: Bookmark) -> some View {
         let urls = (node.children ?? []).compactMap { $0.url.flatMap(URL.init(string:)) }
-        Button("Open All in New Tabs") { browser.openAll(node) }
-        .disabled(urls.isEmpty)
-        Button("Open All in New Window") { browser.openInNewWindow(urls) }
+        Button("Open All in New Tabs", systemImage: "square.stack") { browser.openAll(node) }
+            .disabled(urls.isEmpty)
+        Button("Open All in New Window", systemImage: "macwindow.on.rectangle") { browser.openInNewWindow(urls) }
             .disabled(urls.isEmpty)
         if browser.prefs.usesTabGroups {
-            Button("Open All in Tab Group") { browser.openInTabGroup(urls, named: node.title) }
+            Button("Open All in Tab Group", systemImage: "rectangle.3.group") { browser.openInTabGroup(urls, named: node.title) }
                 .disabled(urls.isEmpty)
         }
         Divider()
-        Button("Rename…") { bookmarks.askRename(node) }
-        Button("New Folder Inside…") { bookmarks.askNewFolder(in: node.id) }
+        Button("Rename…", systemImage: "pencil") { bookmarks.askRename(node) }
+        Button("New Folder Inside…", systemImage: "folder.badge.plus") { bookmarks.askNewFolder(in: node.id) }
         Divider()
         moveMenu(node)
-        Button("Remove", role: .destructive) { bookmarks.askRemove(node) }
+        Button("Remove", systemImage: "trash", role: .destructive) { bookmarks.askRemove(node) }
     }
 
     @ViewBuilder
     func moveMenu(_ node: Bookmark) -> some View {
         let targets = Bookmarks.folders(bookmarks.roots).filter { !Bookmarks.holds($0.node.id, node) }
         if !targets.isEmpty {
-            Menu("Move to") {
+            Menu("Move to", systemImage: "folder") {
                 ForEach(targets, id: \.node.id) { target in
-                    Button(String(repeating: "   ", count: target.depth) + target.node.title) {
+                    Button(String(repeating: "   ", count: target.depth) + target.node.title, systemImage: "folder") {
                         bookmarks.move(node.id, into: target.node.id)
                     }
                 }

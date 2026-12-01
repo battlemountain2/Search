@@ -15,29 +15,31 @@ enum ColumnMenu {
     static func make(for browser: Browser) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, _ run: @escaping () -> Void) {
+        func add(_ title: String, symbol: String, _ run: @escaping () -> Void) {
             let item = NSMenuItem(title: title, action: #selector(Do.go), keyEquivalent: "")
+            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             let does = Do(run)
             item.target = does
             // The target is weak: the item keeps it.
             item.representedObject = does
             menu.addItem(item)
         }
-        add("New Tab") { [weak browser] in browser?.launch() }
+        add("New Tab", symbol: "plus") { [weak browser] in browser?.launch() }
         if browser.prefs.showsPinFolders, !browser.websitePopup {
-            add("New Folder") { [weak browser] in _ = browser?.newPinFolder() }
-            add("New Live Folder…") { [weak browser] in
+            add("New Folder", symbol: "folder.badge.plus") { [weak browser] in _ = browser?.newPinFolder() }
+            add("New Live Folder…", symbol: "dot.radiowaves.left.and.right") { [weak browser] in
                 guard let browser else { return }
                 LiveFolders.ask(for: browser, in: nil)
             }
         }
         if let url = pasted(for: browser) {
             menu.addItem(.separator())
-            add("Paste and Go") { [weak browser] in browser?.open(url, foreground: true) }
+            add("Paste and Go", symbol: "doc.on.clipboard") { [weak browser] in browser?.open(url, foreground: true) }
         }
         menu.addItem(.separator())
-        add("Hide Sidebar") { [weak browser] in browser?.toggleFold() }
-        add("Sidebar Settings…") { [weak browser] in
+        let sideSymbol = browser.prefs.sidePosition == .right ? "sidebar.right" : "sidebar.left"
+        add("Hide Sidebar", symbol: sideSymbol) { [weak browser] in browser?.toggleFold() }
+        add("Sidebar Settings…", symbol: "gearshape") { [weak browser] in
             browser?.settingsPage = .tabs
             browser?.tuning = true
         }
