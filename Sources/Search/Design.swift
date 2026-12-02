@@ -703,6 +703,8 @@ struct CardEdge: ViewModifier {
 enum RowGround {
     /// Its own ground, with a bottom hairline (edge to edge).
     case own
+    /// The navigation row meets an edge-to-edge page without a divider.
+    case continuous
     /// On the window's ground beside the page's card (no separate line).
     case frame
     /// Inside the page's card (`CardHead`), sharing the card's rounded top.
@@ -712,8 +714,9 @@ enum RowGround {
 /// The page card's top chrome container above the web view, rounding only
 /// its top corners and stroking the top & side borders so the toolbar and
 /// page unify into one clean card.
-struct CardHead: View {
+struct CardHead<Tint: View>: View {
     let scale: CGFloat
+    @ViewBuilder var tint: () -> Tint
 
     var body: some View {
         let shape = UnevenRoundedRectangle(topLeadingRadius: Metrics.cardRadius,
@@ -721,6 +724,7 @@ struct CardHead: View {
         let line = 1 / max(scale, 1)
         shape
             .fill(Palette.ground)
+            .overlay { tint().clipShape(shape) }
             .overlay {
                 shape
                     .strokeBorder(Color.primary.opacity(CardEdge.edge), lineWidth: line)

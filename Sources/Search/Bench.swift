@@ -762,7 +762,8 @@ final class Bench {
             }
             let tab = browser.player
             answer(["tab": tab.map { Bench.short($0) } ?? "", "stilled": tab?.stilled ?? false,
-                    "noisy": tab?.noisy ?? false, "sounding": browser.sounding.count])
+                    "noisy": tab?.noisy ?? false, "sounding": browser.sounding.count,
+                    "pausedTab": browser.pausedPlayer.map { Bench.short($0) } ?? ""])
 
         case "eval":
             // "little": true, in the newest small window's page.
@@ -2185,11 +2186,13 @@ final class Bench {
                 case .suggested: "suggested"
                 case .searched: "searched"
                 case .search: "search"
+                case .answer: "answer"
                 case .open: "open"
                 case .visited: "visited"
                 case .bookmark: "bookmark"
                 case .known: "known"
                 case .elsewhere: "elsewhere"
+                case .wikipedia: "wikipedia"
                 case .command: "command"
                 }
             }
@@ -2197,6 +2200,8 @@ final class Bench {
                 var out: [String: Any] = [
                     "typed": browser.typed, "editing": browser.editing,
                     "offers": browser.offers.map { [$0.key, kind($0), $0.url.absoluteString] },
+                    "offerIcons": browser.offers.map { Favicons.shared.cached(for: $0.url) != nil },
+                    "faviconVersion": browser.typing.faviconVersion,
                     // The grey rest of an address the field would finish to.
                     "ending": browser.ending ?? "",
                     // ⌘K's line when it has no page to offer.

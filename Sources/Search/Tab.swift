@@ -330,7 +330,11 @@ final class Tab: ObservableObject, Identifiable {
     /// The web view if there is one yet, for the callers that must not be
     /// the reason there is.
     private(set) var built: PageView? {
-        didSet { contentController = built?.configuration.userContentController }
+        didSet {
+            contentController = built?.configuration.userContentController
+            let color = built?.themeColor
+            if toolbarThemeColor != color { toolbarThemeColor = color }
+        }
     }
     /// The page's scripts and rules, kept from when it was built: a web
     /// view's `configuration` is a copy made afresh at every reading, which
@@ -864,6 +868,7 @@ final class Tab: ObservableObject, Identifiable {
     @Published var blockedPopups: [BlockedPopup] = []
     /// Progressive Web App metadata if this site supports standalone app mode.
     @Published var pwa: PWAInfo? = nil
+    @Published private(set) var toolbarThemeColor: NSColor?
     /// A private tab's own Always Allow: only for as long as the tab, never
     /// written anywhere, as its Keep This Site Awake.
     var popupSites: Set<String> = []
@@ -1292,8 +1297,10 @@ final class Tab: ObservableObject, Identifiable {
             },
             web.observe(\.themeColor, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
-                    guard let self, let color = self.built?.themeColor else { return }
-                    if let cur = self.pwa {
+                    guard let self else { return }
+                    let color = self.built?.themeColor
+                    if self.toolbarThemeColor != color { self.toolbarThemeColor = color }
+                    if let color, let cur = self.pwa {
                         self.pwa = PWAInfo(
                             name: cur.name,
                             host: cur.host,

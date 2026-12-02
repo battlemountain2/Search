@@ -650,6 +650,15 @@ struct SettingsPanel: View {
                      ))
         case "sidebar.hides": Switch(on: $prefs.sideHides)
         case "sidebar.topbar": Switch(on: $prefs.zenTopBar)
+        case "sidebar.topbarPlacement":
+            Picker("Toolbar placement", selection: $prefs.toolbarPlacement) {
+                ForEach(ToolbarPlacement.allCases) { placement in
+                    Text(placement.title).tag(placement)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+        case "sidebar.topbarMatchesPage": Switch(on: $prefs.toolbarMatchesPage)
         case "sidebar.topbarHides": Switch(on: $prefs.zenTopBarHidesWithFold)
         case "sidebar.slides": Switch(on: $prefs.slidesColumn)
         case "sidebar.foldIcons": Switch(on: $prefs.foldsToIcons)
@@ -811,6 +820,7 @@ struct SettingsPanel: View {
             .pickerStyle(.menu)
             .fixedSize()
         case "search.suggest": Switch(on: $prefs.engineSuggests)
+        case "search.wikipedia": Switch(on: $prefs.wikipediaPreviews)
         case "copy.autoClean": Switch(on: $prefs.autoCleanUrl)
         case "field.top": Switch(on: $prefs.returnTakesTop)
         case "search.keywords":

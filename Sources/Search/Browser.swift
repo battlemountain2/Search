@@ -54,8 +54,25 @@ final class Browser: NSObject, ObservableObject {
     @Published private(set) var selectedTabIDs: Set<Tab.ID> = []
     private var selectionAnchor: Tab.ID?
     @Published private(set) var splits: [TabSplit] = [] {
-        // A pair taken apart can leave a peek's tab off screen.
-        didSet { if peekTab != nil { followPeek() } }
+        didSet {
+            resetSplitBookmarksBarIfNeeded()
+            // A pair taken apart can leave a peek's tab off screen.
+            if peekTab != nil { followPeek() }
+        }
+    }
+    @Published private(set) var splitBookmarksBarID: UUID?
+
+    /// Returns whether the shortcut was handled for the current split.
+    func toggleSplitBookmarksBar() -> Bool {
+        guard let id = activeSplit?.id else { return false }
+        splitBookmarksBarID = splitBookmarksBarID == id ? nil : id
+        return true
+    }
+
+    private func resetSplitBookmarksBarIfNeeded() {
+        if let splitBookmarksBarID, splitBookmarksBarID != activeSplit?.id {
+            self.splitBookmarksBarID = nil
+        }
     }
     /// Named tab sections in the current space, in display order.
     @Published var tabGroups: [TabGroup] = []
@@ -76,6 +93,7 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            resetSplitBookmarksBarIfNeeded()
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
             followPeek()
             // Going to another tab ends a page's run of links (see
@@ -3261,6 +3279,9 @@ final class Browser: NSObject, ObservableObject {
                             tab.adoptIcon()
                         }
                     }
+                    if browser.fieldShowing, browser.matchesDisplayedFavicon(site: lower) {
+                        browser.typing.faviconVersion &+= 1
+                    }
                 }
             }
             // What a deleted space left behind, if WebKit wouldn't let it go then.
@@ -3518,6 +3539,11 @@ final class Browser: NSObject, ObservableObject {
     /// read where they are used.
     private func follow() {
         followStore()
+        $tabs.dropFirst().map { _ in () }
+            .merge(with: bookmarks.changes)
+            .merge(with: $spaceID.removeDuplicates().map { Spaces.history(for: $0).objectWillChange }.switchToLatest())
+            .sink { [weak self] in self?.queueAddressRefresh() }
+            .store(in: &bag)
         // Spaces turned off: back to the first, whose tabs are the ones there
         // were before (see Spaces.swift).
         prefs.$usesSpaces
@@ -3594,7 +3620,10 @@ final class Browser: NSObject, ObservableObject {
                 guard let self else { return }
                 // Off, no page is drawn over on its own: what a page asked
                 // is answered as dismissed rather than left unanswered.
-                guard on else { return dropQuestions() }
+                guard on else {
+                    splitBookmarksBarID = nil
+                    return dropQuestions()
+                }
                 splits = splits.filter { Browser.holds($0, in: self.tabs) }
                 for key in parked.keys {
                     if let row = parked[key] { parked[key]?.splits = row.splits.filter { Browser.holds($0, in: row.tabs) } }
@@ -3752,6 +3781,19 @@ final class Browser: NSObject, ObservableObject {
                     tab.arm(hiding: curtain.css(on: curtain.host(of: tab.address)))
                 }
                 announce(on ? "Passkeys offered again — reload the page" : "Sites will ask for a password instead")
+            }
+            .store(in: &bag)
+
+        prefs.$wikipediaPreviews
+            .dropFirst()
+            .sink { [weak self] on in
+                guard let self, !on else { return }
+                wikipediaTask?.cancel()
+                wikipediaTask = nil
+                if offers.last?.kind == .wikipedia {
+                    if picked == offers.count - 1 { picked = nil }
+                    offers.removeLast()
+                }
             }
             .store(in: &bag)
 
@@ -4814,10 +4856,18 @@ final class Browser: NSObject, ObservableObject {
     /// ⌃⌘← and ⌃⌘→: the page next to it on that side, none past the ends.
     /// Of two, the page on that side.
     func focusPane(onLeft: Bool) {
-        guard let pair = activeSplit, let id = activeID, let at = pair.tabs.firstIndex(of: id) else { return }
-        let next = min(max(0, at + (onLeft ? -1 : 1)), pair.tabs.count - 1)
-        guard let tab = tabs.first(where: { $0.id == pair.tabs[next] }) else { return }
-        focusPane(tab)
+        focusPane(towardStart: onLeft, along: .horizontal)
+    }
+
+    @discardableResult
+    func focusPane(towardStart: Bool, along axis: TabSplit.Axis) -> Bool {
+        guard let pair = activeSplit, pair.axis == axis, let id = activeID,
+              let at = pair.tabs.firstIndex(of: id) else { return false }
+        let next = at + (towardStart ? -1 : 1)
+        if pair.tabs.indices.contains(next), let tab = tabs.first(where: { $0.id == pair.tabs[next] }) {
+            focusPane(tab)
+        }
+        return true
     }
 
     /// ⌥-click on a tab, in the column, across the top or on a pin (#939):
@@ -4929,6 +4979,15 @@ final class Browser: NSObject, ObservableObject {
         if let asked, let made = split(for: asked), activeSplit?.id == made.id {
             focusPane(asked)
         }
+    }
+
+    /// Switch layout while keeping the same pages, proportions and focused tab.
+    func setSplitAxis(_ axis: TabSplit.Axis) {
+        guard let pair = activeSplit, pair.axis != axis,
+              let index = splits.firstIndex(where: { $0.id == pair.id }) else { return }
+        splits[index].axis = axis
+        Haptics.tap()
+        rememberSession()
     }
 
     /// The divider's menu › Swap Pages.
@@ -7686,11 +7745,25 @@ final class Browser: NSObject, ObservableObject {
             land()
             return
         }
+        floatByHand(active, otherwise: otherPane)
+    }
+
+    /// A player control targets its own tab without switching to it or
+    /// changing any automatic floating preference.
+    func floatPlayerVideo(for tab: Tab) {
+        guard spaceFloat.pending == nil, let web = tab.built, !tab.asleep,
+              web.fullscreenState == .notInFullscreen else { return }
+        liftedAway = false
+        if floater.showing { land() }
+        floatByHand(tab)
+    }
+
+    private func floatByHand(_ tab: Tab?, otherwise: Tab? = nil) {
         if prefs.floatStyle == .system {
-            picture(active, quietly: false, toggle: true, otherwise: otherPane)
-            return
+            picture(tab, quietly: false, toggle: true, otherwise: otherwise)
+        } else {
+            lift(tab, quietly: false, otherwise: otherwise)
         }
-        lift(active, quietly: false, otherwise: otherPane)
     }
 
     /// The tab whose video Search last sent to macOS's picture in picture
@@ -8073,6 +8146,19 @@ final class Browser: NSObject, ObservableObject {
             }
             .store(in: &tab.subscriptions)
 
+        // A New Tab can navigate without a tab selection change. Invalidate
+        // the chrome only when that transition changes automatic bookmarks.
+        Publishers.CombineLatest(tab.$address, tab.$page)
+            .map { address, page in address == nil && page == nil }
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self, weak tab] _ in
+                guard let self, let tab, tab.id == activeID, activeSplit == nil,
+                      prefs.bookmarksBarOnNewTab || prefs.bookmarksNewTabOnly else { return }
+                objectWillChange.send()
+            }
+            .store(in: &tab.subscriptions)
+
         // A page's title lands a beat after the page itself, and a history
         // entry that only ever holds an address is half a memory.
         // Anywhere a tab lands is worth remembering for next launch.
@@ -8198,7 +8284,43 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
-    private func guess() {
+    private var addressRefreshQueued = false
+
+    private func queueAddressRefresh() {
+        guard !addressRefreshQueued, fieldShowing else { return }
+        addressRefreshQueued = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            addressRefreshQueued = false
+            guard fieldShowing else { return }
+            pastSearches = nil
+            guess(refreshing: true)
+        }
+    }
+
+    private func guess(refreshing: Bool = false) {
+        let previous = refreshing ? picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil } : nil
+        let pickedByTyping = typing.pickedByTyping
+        let suggested = refreshing ? offers.filter { $0.kind == .suggested || $0.kind == .wikipedia } : []
+        if !refreshing {
+            wikipediaTask?.cancel()
+            wikipediaTask = nil
+        }
+        defer {
+            if refreshing {
+                let keys = Set(offers.map { $0.key.lowercased() })
+                offers += suggested.filter { offer in
+                    if offer.kind == .wikipedia {
+                        return wikipediaQuestion(for: typed) != nil && !hasWikipediaPage(offer)
+                    }
+                    return !keys.contains(offer.key.lowercased())
+                }
+                if let previous, !pickedByTyping {
+                    picked = offers.firstIndex { $0.id == previous.id && $0.kind == previous.kind }
+                }
+            }
+            warmOfferFavicons()
+        }
         // ⌘K asks nobody (see askEngine, at the end).
         if summoning || typed.trimmingCharacters(in: .whitespaces).isEmpty {
             suggester.stop()
@@ -8229,7 +8351,7 @@ final class Browser: NSObject, ObservableObject {
             let words = typed.trimmingCharacters(in: .whitespaces)
             let search = site.url(for: words).map { [Suggestion(key: words, title: site.name, url: $0, kind: .search)] } ?? []
             offers = search + searchedOffers(for: words, on: site)
-            if !words.isEmpty { askEngine() }
+            if !refreshing, !words.isEmpty { askEngine() }
             return
         }
 
@@ -8252,7 +8374,7 @@ final class Browser: NSObject, ObservableObject {
         // open tabs that answer to what is typed come first, as in ⌘K, so
         // one past that list's six is a ↓ away rather than loaded again.
         // Only here: anywhere else ⌘K is the key for open pages.
-        if let blank = active, blank.isBlank, let pair = split(for: blank) {
+        if prefs.returnTakesTop, let blank = active, blank.isBlank, let pair = split(for: blank) {
             let open = openPages(matching: typed).filter { offer in
                 guard let id = offer.tab, let tab = tabs.first(where: { $0.id == id }) else { return false }
                 return !pair.contains(id) && !tab.bench && tab.shy == blank.shy
@@ -8267,7 +8389,37 @@ final class Browser: NSObject, ObservableObject {
         picked = nil
         if launching, prefs.arcTabPopup { offerTabs() }
         if prefs.returnTakesTop, picked == nil { pickTop() }
-        askEngine()
+        if picked == nil, !prefs.returnTakesTop {
+            ending = nil
+            if !launching || !prefs.arcTabPopup {
+                addAddressTabOffers()
+            }
+        }
+        if !refreshing {
+            askEngine()
+            askWikipedia()
+        }
+    }
+
+    /// Offer open tabs without taking Return away from the typed destination.
+    private func addAddressTabOffers() {
+        let privateTab = active?.shy == true
+        let pair = active.flatMap { $0.isBlank ? split(for: $0) : nil }
+        let eligible = tabs.filter { !$0.bench && $0.shy == privateTab && pair?.contains($0.id) != true }
+        let exact = Address.url(from: typed).flatMap { address in
+            eligible.first { $0.id != activeID && Browser.samePage(address, $0.address) }.map { tab in
+                Suggestion(key: tab.label, title: Address.pretty(address), url: address,
+                           kind: .open, tab: tab.id, pinned: tab.pin != nil, switchesToTab: true)
+            }
+        }
+        let ids = Set(eligible.map(\.id))
+        let matches = tabOffers(for: typed) { ids.contains($0.id) && $0.id != exact?.tab }
+        let open = (exact.map { [$0] } ?? []) + matches
+        guard !open.isEmpty else { return }
+        let shown = Set(open.map { History.identity(for: $0.url) })
+        let rest = offers.filter { $0.kind.isCommand || $0.kind == .search || !shown.contains(History.identity(for: $0.url)) }
+        let firstCommand = rest.first?.kind.isCommand == true ? 1 : 0
+        offers = Array(rest.prefix(firstCommand)) + open + rest.dropFirst(firstCommand)
     }
 
     /// Settings › Browsing › Return takes the top suggestion (#1556): the
@@ -8324,12 +8476,12 @@ final class Browser: NSObject, ObservableObject {
     /// answer first and, between equals, the one looked at last: at most
     /// three of the one and two of the other, so the list stays short. Not
     /// the tab the field was raised over, which is already in front.
-    func tabOffers(for typed: String) -> [Suggestion] {
+    func tabOffers(for typed: String, including: (Tab) -> Bool = { _ in true }) -> [Suggestion] {
         let whole = typed.trimmingCharacters(in: .whitespaces).lowercased()
         let words = whole.split(whereSeparator: \.isWhitespace).map(String.init)
         guard !words.isEmpty else { return [] }
         let front = activeID
-        let candidates: [Tab] = tabs.filter { $0.id != front && !$0.isBlank && !$0.bench }
+        let candidates: [Tab] = tabs.filter { $0.id != front && !$0.isBlank && !$0.bench && including($0) }
         let scored: [(tab: Tab, score: Int)] = candidates.map { tab in
             (tab: tab, score: Browser.relevance(of: tab, to: words, whole: whole))
         }
@@ -8446,18 +8598,112 @@ final class Browser: NSObject, ObservableObject {
             guard self.typed.trimmingCharacters(in: .whitespacesAndNewlines) == words,
                   self.fieldShowing, self.engineQuestion(for: self.typed) != nil
             else { return }
-            let mine = self.offers.filter { $0.kind != .suggested }
-            // A row of the engine's that the arrow keys are on stays put.
-            if let picked = self.picked, picked >= mine.count { return }
+            if let index = self.picked, self.offers.indices.contains(index) {
+                let kind = self.offers[index].kind
+                if kind == .suggested || kind == .wikipedia { return }
+            }
+            let local = self.offers.filter { $0.kind != .suggested && $0.kind != .wikipedia }
+            let wikipedia = self.offers.filter { $0.kind == .wikipedia }
             self.engineWords = (words, answer)
-            let places = Set(mine.map { $0.key.lowercased() })
-            self.offers = mine + self.engineOffers(answer.filter { !places.contains($0.lowercased()) })
+            let places = Set(local.map { $0.key.lowercased() })
+            self.offers = local + self.engineOffers(answer.filter { !places.contains($0.lowercased()) }) + wikipedia
+        }
+    }
+
+    private var wikipediaTask: Task<Void, Never>?
+
+    func wikipediaQuestion(for typed: String) -> URL? {
+        guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
+              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil else { return nil }
+        return WikipediaPreview.question(for: typed)
+    }
+
+    private func hasWikipediaPage(_ preview: Suggestion) -> Bool {
+        offers.contains { $0.kind.isPlace && History.identity(for: $0.url) == History.identity(for: preview.url) }
+    }
+
+    private func askWikipedia() {
+        guard let url = wikipediaQuestion(for: typed) else { return }
+        let tab = activeID
+        wikipediaTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, self?.isWaitingForWikipedia(url, tab: tab) == true else { return }
+            let preview = await WikipediaPreview.fetch(url)
+            guard !Task.isCancelled, let preview,
+                  self?.showWikipedia(preview.offer, for: url, tab: tab) == true else { return }
+            async let loadedImage: WikipediaPreview.ImageCredit? = {
+                if let thumbnail = preview.thumbnail { return await WikipediaPreview.fetchImage(thumbnail) }
+                return nil
+            }()
+            async let loadedSummary = WikipediaPreview.fetchSummary(for: preview.offer.url)
+            let (image, summary) = await (loadedImage, loadedSummary)
+            guard !Task.isCancelled, let self, isWaitingForWikipedia(url, tab: tab),
+                  let index = offers.firstIndex(where: { $0.id == preview.offer.id }) else { return }
+            if let image { offers[index].previewImage = image }
+            if let summary, summary.count > offers[index].title.count {
+                let current = offers[index]
+                var updated = Suggestion(key: current.key, title: summary, url: current.url, kind: current.kind)
+                updated.previewImage = current.previewImage
+                offers[index] = updated
+            }
+        }
+    }
+
+    private func showWikipedia(_ offer: Suggestion, for url: URL, tab: Tab.ID?) -> Bool {
+        guard isWaitingForWikipedia(url, tab: tab), !hasWikipediaPage(offer) else { return false }
+        offers.append(offer)
+        return true
+    }
+
+    private func isWaitingForWikipedia(_ url: URL, tab: Tab.ID?) -> Bool {
+        activeID == tab && wikipediaQuestion(for: typed) == url
+    }
+
+    private func warmOfferFavicons() {
+        guard fieldShowing, active?.shy != true, !summoning else { return }
+        if let site = siteChip { warmSiteFavicon(site) }
+        if let site = siteOffer { warmSiteFavicon(site) }
+        for offer in offers {
+            switch offer.kind {
+            case .known, .bookmark, .visited, .elsewhere, .open:
+                Favicons.shared.fetchSite(for: offer.url)
+            case .search, .suggested, .answer, .wikipedia, .command, .searched:
+                break
+            }
+        }
+    }
+
+    private func warmSiteFavicon(_ site: SearchSite) {
+        guard let url = Browser.siteHomepage(for: site) else { return }
+        Favicons.shared.fetchSite(for: url)
+    }
+
+    private static func siteHomepage(for site: SearchSite) -> URL? {
+        let host = site.host.split(separator: "/").first.map(String.init) ?? site.host
+        guard !host.isEmpty else { return nil }
+        return URL(string: "https://" + host)
+    }
+
+    private func matchesDisplayedFavicon(site lower: String) -> Bool {
+        func same(_ host: String?) -> Bool {
+            guard let host = host?.lowercased() else { return false }
+            return host == lower || host == "www." + lower || lower == "www." + host
+        }
+        if HomeGrid.isShowing(for: self), bookmarks.homeSites.contains(where: { same($0.address.flatMap(Favicons.site)) }) {
+            return true
+        }
+        if let chip = siteChip, same(Browser.siteHomepage(for: chip).flatMap(Favicons.site)) { return true }
+        if let offer = siteOffer, same(Browser.siteHomepage(for: offer).flatMap(Favicons.site)) { return true }
+        return offers.contains { offer in
+            same(Favicons.site(offer.url))
         }
     }
 
     private func engineOffers(_ words: [String]) -> [Suggestion] {
         words.prefix(EngineSuggest.most).compactMap { word in
-            suggestionURL(for: word).map { Suggestion(key: word, title: "", url: $0, kind: .suggested) }
+            suggestionURL(for: word).map {
+                Suggestion(key: word, title: siteChip?.name ?? prefs.engine.name(custom: prefs.customEngine), url: $0, kind: .suggested)
+            }
         }
     }
 
@@ -8505,6 +8751,11 @@ final class Browser: NSObject, ObservableObject {
                 let before = String(typed.prefix(while: { !$0.isWhitespace })) + " "
                 list += searchedOffers(for: rest, on: site, typedBefore: before)
             } else if let asked = searchURL(for: typed) {
+                if let quick = QuickAnswer.evaluate(typed) {
+                    var suggestion = Suggestion(key: quick.answer, title: quick.detail, url: asked, kind: .answer)
+                    suggestion.answerMeta = quick.meta
+                    list.append(suggestion)
+                }
                 list.append(
                     Suggestion(key: typed, title: prefs.engine.name(custom: prefs.customEngine), url: asked, kind: .search)
                 )
@@ -8525,7 +8776,7 @@ final class Browser: NSObject, ObservableObject {
         // would promise a place Return doesn't go to.
         // Towards where you have been first, as before bookmarks were here,
         // then towards a bookmark.
-        let places = list.filter { $0.kind != .open && $0.kind != .elsewhere && !$0.kind.isCommand }
+        let places = list.filter { $0.kind != .open && $0.kind != .elsewhere && !$0.kind.isCommand && $0.kind != .answer }
         let ending = command != nil ? nil
             : history.completion(for: typed, among: places.filter { $0.kind != .bookmark } + places.filter { $0.kind == .bookmark })
         // Worked out from the addresses, before a search page's row is read
@@ -8671,10 +8922,15 @@ final class Browser: NSObject, ObservableObject {
         summoning = false
         if case .command(let command) = offer.kind {
             command.run(on: self)
+        } else if case .answer = offer.kind {
+            let board = NSPasteboard.general
+            board.clearContents()
+            board.setString(offer.key, forType: .string)
+            announce("Copied \(offer.key)")
         } else if let id = offer.tab, let tab = tabs.first(where: { $0.id == id }) {
             // From the empty page of a pair, as Return takes it (submit):
             // that tab comes into the pair.
-            if let blank = active, blank.isBlank, split(for: blank) != nil,
+            if !offer.switchesToTab, let blank = active, blank.isBlank, split(for: blank) != nil,
                tab.shy == blank.shy, split(for: tab)?.contains(blank.id) != true {
                 fill(blank, with: tab)
             } else {
@@ -8708,15 +8964,35 @@ final class Browser: NSObject, ObservableObject {
     /// The arrow keys walk the list, and walking off the top lets go of it.
     func walk(_ step: Int) {
         guard !offers.isEmpty else { return }
+        let order: [Int]
+        if editingInline {
+            order = Array(offers.indices)
+        } else {
+            let above = offers.indices.filter { offers[$0].kind.isAboveSearchField }
+            let below = offers.indices.filter { !offers[$0].kind.isAboveSearchField }
+            order = above + below
+        }
         // A tab picked by what was typed, let go of: its address goes from
         // the grey ending too, so Return opens what was typed.
         if typing.pickedByTyping, picked == 0, step < 0 { ending = nil }
         switch picked {
         case nil:
-            picked = step > 0 ? 0 : offers.count - 1
+            if !summoning, siteChip == nil, !prefs.returnTakesTop, !(launching && prefs.arcTabPopup),
+               !typed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                // Start near the kind of answer the arrow asks for. After
+                // that, both keys follow the visible order of the rows.
+                if step > 0 {
+                    picked = offers.firstIndex { $0.kind == .suggested } ?? offers.firstIndex { $0.kind == .search } ?? 0
+                } else {
+                    picked = order.first { offers[$0].kind.isPlace } ?? order.last
+                }
+            } else {
+                picked = step > 0 ? order.first : order.last
+            }
         case let here?:
-            let next = here + step
-            picked = (next < 0 || next >= offers.count) ? nil : next
+            guard let position = order.firstIndex(of: here) else { picked = nil; return }
+            let next = position + step
+            picked = order.indices.contains(next) ? order[next] : nil
         }
     }
 
@@ -8816,11 +9092,12 @@ final class Browser: NSObject, ObservableObject {
         let fromSwitcher = summoning && active?.isBlank == false
         // A page already open is switched to, not opened again.
         if let picked, offers.indices.contains(picked),
+           !(aside && offers[picked].switchesToTab),
            let id = offers[picked].tab,
            let tab = tabs.first(where: { $0.id == id }) {
             summoning = false
             // From the empty page of a pair: that tab comes into the pair.
-            if let blank = active, blank.isBlank, split(for: blank) != nil, !aside,
+            if !offers[picked].switchesToTab, let blank = active, blank.isBlank, split(for: blank) != nil, !aside,
                tab.shy == blank.shy, split(for: tab)?.contains(blank.id) != true {
                 fill(blank, with: tab)
                 return

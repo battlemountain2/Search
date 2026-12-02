@@ -1,8 +1,8 @@
 import AppKit
 import SwiftUI
 
-/// The bookmarks kept for the New Tab and Empty Space stage — shown as
-/// compact favicon chips just under the address field so your top sites are
+/// The bookmarks kept for the New Tab and Empty Space stage, shown as compact
+/// editable favicon chips just under the address field so your top sites are
 /// a click away without obscuring the canvas or open-tabs list.
 struct HomeGrid: View {
     @ObservedObject var browser: Browser
@@ -16,6 +16,10 @@ struct HomeGrid: View {
     static let iconGap: CGFloat = 6
     static let labelMaxWidth: CGFloat = 136
     static let fontSize: CGFloat = 12
+    static let addChipWidth: CGFloat = 30
+    static let emptyAddChipWidth: CGFloat = 56
+
+    @State private var frames: [Bookmark.ID: CGRect] = [:]
 
     init(browser: Browser) {
         self.browser = browser
@@ -31,8 +35,7 @@ struct HomeGrid: View {
         guard browser.prefs.homeGrid,
               onBlankOrFloating,
               !browser.summoning,
-              browser.typing.typed.isEmpty,
-              !browser.bookmarks.homeSites.isEmpty else {
+              browser.typing.typed.isEmpty else {
             return false
         }
         return true
@@ -52,10 +55,13 @@ struct HomeGrid: View {
     static func height(_ browser: Browser, width: CGFloat = Metrics.fieldWidth) -> CGFloat {
         guard isShowing(for: browser) else { return 0 }
         let sites = browser.bookmarks.homeSites
+        var widths = sites.map(chipWidth(for:))
+        if sites.count < 16 {
+            widths.append(sites.isEmpty ? emptyAddChipWidth : addChipWidth)
+        }
         var rows = 1
         var used: CGFloat = 0
-        for site in sites {
-            let w = chipWidth(for: site)
+        for w in widths {
             let need = used == 0 ? w : used + gap + w
             if need > width, used > 0 {
                 rows += 1
@@ -80,8 +86,23 @@ struct HomeGrid: View {
                         Chip(
                             browser: browser,
                             site: site,
-                            overPage: overLoadedPage
+                            overPage: overLoadedPage,
+                            faviconVersion: typing.faviconVersion
                         )
+                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+                            frames[site.id] = $0
+                        }
+                        .modifier(BookmarkReorderDrag { point in
+                            guard let target = sites.first(where: {
+                                    $0.id != site.id && frames[$0.id]?.contains(point) == true
+                                }) else { return }
+                            withAnimation(Motion.quick) {
+                                browser.bookmarks.reorderHomeSite(site.id, onto: target.id)
+                            }
+                        })
+                    }
+                    if sites.count < 16 {
+                        AddChip(bookmarks: browser.bookmarks, overPage: overLoadedPage, showsLabel: sites.isEmpty)
                     }
                 }
                 .frame(width: width)
@@ -89,7 +110,16 @@ struct HomeGrid: View {
                 .clipped()
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
                 .padding(.top, top)
+                .onAppear { warmFavicons(sites) }
+                .onChange(of: sites.map(\.id)) { _, _ in warmFavicons(sites) }
             }
+        }
+    }
+
+    private func warmFavicons(_ sites: [Bookmark]) {
+        guard browser.active?.shy != true else { return }
+        for site in sites {
+            if let url = site.address { Favicons.shared.fetchSite(for: url) }
         }
     }
 
@@ -97,9 +127,12 @@ struct HomeGrid: View {
         @ObservedObject var browser: Browser
         let site: Bookmark
         let overPage: Bool
+        var faviconVersion = 0
         @State private var hovering = false
+        @State private var editing = false
 
         var body: some View {
+            let _ = faviconVersion
             Button {
                 if let url = site.address {
                     browser.openBookmark(url)
@@ -137,7 +170,25 @@ struct HomeGrid: View {
                     MiddleClick { browser.pickBookmark(url, inNewTab: true) }
                 }
             }
-            .contextMenu { BookmarkActions(browser: browser, bookmarks: browser.bookmarks, node: site) }
+            .contextMenu {
+                Button("Edit…", systemImage: "square.and.pencil") { editing = true }
+                Divider()
+                BookmarkActions(browser: browser, bookmarks: browser.bookmarks, node: site)
+            }
+            .popover(isPresented: $editing, arrowEdge: .bottom) {
+                SiteEditorPopover(
+                    titleText: "Edit Bookmark",
+                    confirmLabel: "Save",
+                    initialAddress: site.url ?? "",
+                    initialTitle: site.title,
+                    onSave: { url, title in
+                        let finalTitle = title.isEmpty ? (url.host().map(Address.withoutWWW) ?? url.absoluteString) : title
+                        browser.bookmarks.update(site.id, title: finalTitle, url: url.absoluteString)
+                        Favicons.shared.fetchSite(for: url)
+                        return nil
+                    }
+                )
+            }
             .onHover { over in
                 withAnimation(Motion.quick) { hovering = over }
             }
@@ -148,6 +199,130 @@ struct HomeGrid: View {
             if hovering { return overPage ? Palette.ground : Palette.wash }
             return overPage ? Palette.ground.opacity(0.92) : Palette.ink.opacity(0.045)
         }
+    }
+
+    private struct AddChip: View {
+        let bookmarks: Bookmarks
+        let overPage: Bool
+        let showsLabel: Bool
+        @State private var hovering = false
+        @State private var adding = false
+
+        var body: some View {
+            Button {
+                adding = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 11, weight: .medium))
+                    if showsLabel {
+                        Text("Add")
+                            .font(.system(size: HomeGrid.fontSize, weight: .medium))
+                    }
+                }
+                .foregroundStyle(hovering || showsLabel ? Palette.ink : Palette.muted)
+                .frame(width: showsLabel ? HomeGrid.emptyAddChipWidth : HomeGrid.addChipWidth, height: HomeGrid.chipHeight)
+                .background(
+                    Capsule(style: .continuous)
+                        .fill(hovering ? (overPage ? Palette.ground : Palette.wash) : (overPage ? Palette.ground.opacity(0.75) : Palette.ink.opacity(0.03)))
+                )
+                .overlay(
+                    Capsule(style: .continuous)
+                        .strokeBorder(Palette.hairline.opacity(hovering || overPage ? 0.9 : 0.55), lineWidth: 0.75)
+                )
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("Add bookmark to Home")
+            .accessibilityLabel("Add bookmark to Home")
+            .onHover { over in
+                withAnimation(Motion.quick) { hovering = over }
+            }
+            .popover(isPresented: $adding, arrowEdge: .bottom) {
+                SiteEditorPopover(
+                    titleText: "Add to Home",
+                    confirmLabel: "Add",
+                    initialAddress: "",
+                    initialTitle: "",
+                    onSave: { url, title in
+                        guard bookmarks.addHomeSite(url, title: title) != nil else {
+                            return "Already on Home"
+                        }
+                        Favicons.shared.fetchSite(for: url)
+                        return nil
+                    }
+                )
+            }
+        }
+    }
+}
+
+private struct SiteEditorPopover: View {
+    let titleText: String
+    let confirmLabel: String
+    let onSave: (URL, String) -> String?
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var address: String
+    @State private var title: String
+    @State private var error: String?
+
+    init(
+        titleText: String,
+        confirmLabel: String,
+        initialAddress: String,
+        initialTitle: String,
+        onSave: @escaping (URL, String) -> String?
+    ) {
+        self.titleText = titleText
+        self.confirmLabel = confirmLabel
+        self.onSave = onSave
+        _address = State(initialValue: initialAddress)
+        _title = State(initialValue: initialTitle)
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(titleText)
+                .font(.system(size: 12.5, weight: .semibold))
+                .foregroundStyle(Palette.ink)
+            VStack(alignment: .leading, spacing: 6) {
+                TextField("Website (e.g. youtube.com)", text: $address)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(submit)
+                TextField("Name (optional)", text: $title)
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit(submit)
+            }
+            if let error {
+                Text(error)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.red)
+            }
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
+                Button(confirmLabel) { submit() }
+                    .keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(12)
+        .frame(width: 260)
+    }
+
+    private func submit() {
+        let trimmedAddress = address.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let url = Address.url(from: trimmedAddress) else {
+            error = "Enter a valid web address"
+            return
+        }
+        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let message = onSave(url, trimmedTitle) {
+            error = message
+            return
+        }
+        dismiss()
     }
 }
 

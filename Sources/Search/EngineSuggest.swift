@@ -143,9 +143,11 @@ enum EngineSuggest {
     /// One session for every question: nothing kept on disk, no cookies
     /// either way, no credentials, no cache, no referrer (a session's
     /// requests carry none), and a short timeout.
-    static var session: URLSession { ProxyNetwork.kept("suggestions", make: made) }
+    static var session: URLSession { ProxyNetwork.kept("suggestions") { made(timeout: patience) } }
 
-    private static func made() -> URLSession {
+    static var previewSession: URLSession { ProxyNetwork.kept("rich previews") { made(timeout: 5) } }
+
+    private static func made(timeout: TimeInterval) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
@@ -153,8 +155,8 @@ enum EngineSuggest {
         configuration.urlCredentialStorage = nil
         configuration.urlCache = nil
         configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
-        configuration.timeoutIntervalForRequest = patience
-        configuration.timeoutIntervalForResource = patience
+        configuration.timeoutIntervalForRequest = timeout
+        configuration.timeoutIntervalForResource = timeout
         configuration.httpMaximumConnectionsPerHost = 2
         // What you type goes to the engine the way a page would, or a proxy
         // would be given every word of every address bar question.

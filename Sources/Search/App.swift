@@ -347,12 +347,31 @@ struct SearchApp: App {
                         Button("Add Page to Split View") { browser.addPaneToSplit() }
                             .disabled(!browser.canAddPane)
                     }
-                    Button("Focus Left Page") { browser.focusPane(onLeft: true) }
-                        .shortcut("tabs.focusLeftPane")
-                        .disabled(browser.activeSplit == nil)
-                    Button("Focus Right Page") { browser.focusPane(onLeft: false) }
-                        .shortcut("tabs.focusRightPane")
-                        .disabled(browser.activeSplit == nil)
+                    if let pair = browser.activeSplit {
+                        Menu("Split Layout") {
+                            Picker("Split Layout", selection: Binding(
+                                get: { pair.axis },
+                                set: { browser.setSplitAxis($0) }
+                            )) {
+                                Text("Side by Side").tag(TabSplit.Axis.horizontal)
+                                Text("Stacked").tag(TabSplit.Axis.vertical)
+                            }
+                            .pickerStyle(.inline)
+                        }
+                    }
+                    if browser.activeSplit?.axis == .vertical {
+                        Button("Focus Page Above") { browser.focusPane(towardStart: true, along: .vertical) }
+                            .shortcut("tabs.focusTopPane")
+                        Button("Focus Page Below") { browser.focusPane(towardStart: false, along: .vertical) }
+                            .shortcut("tabs.focusBottomPane")
+                    } else {
+                        Button("Focus Left Page") { browser.focusPane(onLeft: true) }
+                            .shortcut("tabs.focusLeftPane")
+                            .disabled(browser.activeSplit == nil)
+                        Button("Focus Right Page") { browser.focusPane(onLeft: false) }
+                            .shortcut("tabs.focusRightPane")
+                            .disabled(browser.activeSplit == nil)
+                    }
                     Button("Swap Pages") { browser.swapSplit() }
                         .shortcut("tabs.swapSplit")
                         .disabled(browser.activeSplit == nil)
@@ -431,6 +450,7 @@ struct SearchApp: App {
                     }
                 ))
                 .shortcut("bookmarks.bar")
+                .disabled(browser.activeSplit != nil)
                 Toggle("Show on New Tab Only", isOn: Binding(
                     get: { browser.prefs.bookmarksBarOnNewTab || browser.prefs.bookmarksNewTabOnly },
                     set: { on in
@@ -722,37 +742,35 @@ struct ContentView: View {
             let side = chrome.width + (browser.folded && browser.prefs.sideHides ? Fold.hiddenEdge : 0)
 
             if rowsInCard {
-                CardHead(scale: displayScale)
-                    .frame(height: chrome.height - Metrics.cardGap)
+                CardHead(scale: displayScale) {
+                    if browser.prefs.toolbarMatchesPage {
+                        ToolbarTint(tab: browser.active, wash: browser.wash)
+                    }
+                }
+                    .frame(height: chrome.height - navigationTop)
                     .padding(.leading, sideOnRight ? farGap + panelRoom : side)
                     .padding(.trailing, sideOnRight ? side : farGap + panelRoom)
-                    .padding(.top, Metrics.cardGap)
+                    .padding(.top, navigationTop)
                     .transition(.opacity)
             }
 
             // Zen-style dynamic top navigation bar (inside CardHead when carded, edge-to-edge when folded)
             if showZenTopBar {
-                let rowLead = rowsInCard ? (sideOnRight ? farGap + panelRoom : side) : (sideOnRight ? 0 : (sidebar ? sideWidth : 0))
-                let rowTrail = rowsInCard ? (sideOnRight ? side : farGap + panelRoom) : (sideOnRight ? (sidebar ? sideWidth : 0) : 0)
                 ZenTopBar(browser: browser, prefs: browser.prefs, ground: rowGround)
-                    .padding(.leading, rowLead)
-                    .padding(.trailing, rowTrail)
-                    .padding(.top, rowsInCard ? Metrics.cardGap : 0)
+                    .padding(.leading, sideOnRight ? farGap + panelRoom : side)
+                    .padding(.trailing, sideOnRight ? side : farGap + panelRoom)
+                    .padding(.top, navigationTop)
                     .zIndex(10)
                     .transition(.opacity)
             }
 
             // The bookmarks bar, under Dynamic Mode or above the page's card.
             if barShown {
-                let barLead = rowsInCard ? (sideOnRight ? farGap + panelRoom : side) : (showZenTopBar ? (sideOnRight ? 0 : (sidebar ? sideWidth : 0)) : chrome.width)
-                let barTrail = rowsInCard ? (sideOnRight ? side : farGap + panelRoom) : (showZenTopBar ? (sideOnRight ? (sidebar ? sideWidth : 0) : 0) : max(farGap, Metrics.cardGap))
-                let barTop = rowsInCard
-                    ? Metrics.cardGap + (showZenTopBar ? ZenTopBar.height : 0)
-                    : (showZenTopBar ? ZenTopBar.height : (cards ? 5 : band))
+                let far = farGap + panelRoom
                 BookmarksBar(browser: browser, bookmarks: browser.bookmarks, ground: rowGround)
-                    .padding(.leading, barLead)
-                    .padding(.trailing, barTrail)
-                    .padding(.top, barTop)
+                    .padding(.leading, sideOnRight ? far : side)
+                    .padding(.trailing, sideOnRight ? side : far)
+                    .padding(.top, bookmarksTop)
                     .transition(.opacity)
             }
 
@@ -861,50 +879,35 @@ struct ContentView: View {
 
     /// True when Dynamic Mode renders inside the page card's rounded top CardHead.
     private var rowsInCard: Bool {
-        cards && !edgeToEdge && showZenTopBar
+        cards && !edgeToEdge && showZenTopBar && browser.prefs.toolbarPlacement == .integrated
     }
 
     private var rowGround: RowGround {
         if rowsInCard { return .card }
-        if !showZenTopBar && cards && !edgeToEdge { return .frame }
-        return .own
+        if farGap > 0 { return .frame }
+        return browser.prefs.toolbarPlacement == .integrated && showZenTopBar ? .continuous : .own
     }
 
-    /// What the column and the strip take from the page right now: animated
-    /// as they come and go. With the page as a card, the column folded away
-    /// still leaves the card's gap, and so does the top, unless the bookmarks
-    /// bar is there.
-    private var chrome: CGSize {
-        let barHeight: CGFloat = BookmarksBar.height
-        let zenHeight: CGFloat = ZenTopBar.height
+    private var navigationTop: CGFloat { farGap }
 
-        if cards {
-            let gap = edgeToEdge ? 0 : Metrics.cardGap
-            let width = sidebar ? sideWidth + gap : gap
-            let topPad = edgeToEdge ? 0 : gap
-            let height: CGFloat
-            if showZenTopBar && barShown {
-                height = topPad + zenHeight + barHeight
-            } else if showZenTopBar {
-                height = topPad + zenHeight
-            } else if barShown {
-                height = barHeight + gap
-            } else {
-                height = gap
-            }
-            return CGSize(width: width, height: height)
+    private var bookmarksTop: CGFloat {
+        if showZenTopBar { return navigationTop + ZenTopBar.height }
+        if cards { return farGap / 2 }
+        return band
+    }
+
+    /// Reserve room from the same row positions used to draw the chrome.
+    private var chrome: CGSize {
+        let width = (sidebar ? sideWidth : 0) + farGap
+        if showZenTopBar {
+            let bottom = barShown ? bookmarksTop + BookmarksBar.height : navigationTop + ZenTopBar.height
+            return CGSize(width: width, height: bottom + (rowsInCard ? 0 : farGap / 2))
         }
-        let height: CGFloat
-        if showZenTopBar && barShown {
-            height = zenHeight + barHeight
-        } else if showZenTopBar {
-            height = zenHeight
-        } else if barShown {
-            height = 5 + barHeight + 5
-        } else {
-            height = band
+        if barShown {
+            let bottom = bookmarksTop + BookmarksBar.height
+            return CGSize(width: width, height: bottom + (cards ? farGap / 2 : 5))
         }
-        return CGSize(width: sidebar ? sideWidth : 0, height: height)
+        return CGSize(width: width, height: cards ? farGap : band)
     }
 
     /// The column's width folded away: the room ⌘S gives the page before
@@ -1234,7 +1237,9 @@ struct ContentView: View {
                     // the title bar's band is page too.
                     .ignoresSafeArea()
             }
-            .overlay { field }
+            .overlay {
+                field.animation(browser.fieldShowing ? Motion.settle : Motion.quick, value: browser.fieldShowing)
+            }
             // The card for a new space with the column as icons: too narrow
             // for its name and field, it comes over the page, beside the
             // column, as wide as it is anywhere else (idea 835).
@@ -1262,10 +1267,6 @@ struct ContentView: View {
             .environment(\.washStrength, browser.washStrength)
             // The live tab as a pane of Liquid Glass, where the Mac has it.
             .environment(\.liquidTabs, browser.prefs.liquidTabs && LiquidTab.available)
-            // The field comes on its spring, and goes quickly: once Return
-            // is pressed the page is on its way, and the field is not what
-            // there is to watch.
-            .animation(browser.fieldShowing ? Motion.settle : Motion.quick, value: browser.fieldShowing)
             // The menu bar brought down in full screen takes the top: the bars
             // start under it (see FullScreenReveal).
             .padding(.top, browser.revealInset)
@@ -2085,8 +2086,18 @@ struct ContentView: View {
         if browser.prefs.splitView, browser.activeSplit != nil, let combo = KeyCombo(event: event),
            !(combo.movesCaret && caretIn(event)) {
             let store = ShortcutStore.shared
-            if combo == store.key(for: "tabs.focusLeftPane") { browser.focusPane(onLeft: true); return true }
-            if combo == store.key(for: "tabs.focusRightPane") { browser.focusPane(onLeft: false); return true }
+            if combo == store.key(for: "tabs.focusLeftPane") {
+                return browser.focusPane(towardStart: true, along: .horizontal)
+            }
+            if combo == store.key(for: "tabs.focusRightPane") {
+                return browser.focusPane(towardStart: false, along: .horizontal)
+            }
+            if combo == store.key(for: "tabs.focusTopPane") {
+                return browser.focusPane(towardStart: true, along: .vertical)
+            }
+            if combo == store.key(for: "tabs.focusBottomPane") {
+                return browser.focusPane(towardStart: false, along: .vertical)
+            }
             if combo == store.key(for: "tabs.focusOtherPane") { browser.focusOtherPane(); return true }
         }
 
@@ -2273,6 +2284,7 @@ struct ContentView: View {
             browser.reopen()
         case "b" where shifted:
             withAnimation(Motion.glide) {
+                if browser.toggleSplitBookmarksBar() { return }
                 if browser.prefs.bookmarksBar || browser.prefs.bookmarksBarOnNewTab {
                     browser.prefs.bookmarksBar = false
                     browser.prefs.bookmarksBarOnNewTab = false

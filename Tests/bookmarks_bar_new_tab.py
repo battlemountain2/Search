@@ -10,6 +10,7 @@ Off, as it starts: the bar stays above every page. On: the bar is above a
 new tab only; a page opened in it takes the bar away, and the page starts
 that much higher in the window; going back to a new tab brings it back.
 With the bar itself hidden, the setting shows nothing.
+With a split active, the bar stays hidden automatically even on a New Tab.
 """
 import json
 import os
@@ -57,9 +58,39 @@ def main():
             went = bar()
             t.ok(f"{where}: a page opened in the new tab takes it away", went["barForTab"] is False and went["active"].endswith("/later"), went)
             t.ok(f"{where}: …and the page moves up, as drawn", went["pageTop"] == on["pageTop"], (went["pageTop"], on["pageTop"], blank["pageTop"]))
+            split_blank = sv.sp("start")["activeID"]
+            time.sleep(0.5)
+            split_bar = bar()
+            split_frames = sv.frames(sv.sp("state"))
+            sv.sp("focus", id=fresh)
+            focused_page = bar()
+            focused_frames = sv.frames(sv.sp("state"))
+            t.ok(f"{where}: a mixed split keeps the bar hidden and frames steady when focus moves",
+                 not split_bar["barForTab"] and not focused_page["barForTab"] and set(split_frames) == {fresh, split_blank}
+                 and split_frames == focused_frames, (split_frames, focused_frames))
+            sv.sp("focus", id=split_blank)
+            sv.cmd({"do": "go", "id": split_blank, "url": f"{sv.BASE}/right"}); time.sleep(1.2)
+            t.ok(f"{where}: a split with two loaded pages hides the bar", bar()["barForTab"] is False)
             sv.sp("select", id=page); time.sleep(0.4)
             back = bar(newTabOnly=False)
             t.ok(f"{where}: switched off again, the bar is back above the page", back["barForTab"] is True and back["pageTop"] == off["pageTop"], back)
+            if sidebar:
+                def set_value(key, value):
+                    return sv.cmd({"do": "settings", "set": key, "value": value})["values"]
+                values = set_value("sidebar.topbarPlacement", "integrated")
+                t.ok("integrated position reaches settings", values["sidebar.topbarPlacement"] == "integrated")
+                integrated = bar()
+                values = set_value("sidebar.topbarMatchesPage", True)
+                tinted = bar()
+                t.ok("color matching leaves bookmarks and page geometry alone",
+                     values["sidebar.topbarMatchesPage"] and tinted["barForTab"] and
+                     tinted["pageTop"] == integrated["pageTop"], (integrated["pageTop"], tinted["pageTop"]))
+                hidden = bar(newTabOnly=True)
+                t.ok("integrated bookmarks occupy their own space",
+                     integrated["pageTop"] - hidden["pageTop"] == 26,
+                     (integrated["pageTop"], hidden["pageTop"]))
+                values = set_value("sidebar.topbarPlacement", "above")
+                t.ok("color matching survives changing placement", values["sidebar.topbarMatchesPage"])
             sv.quit()
     finally:
         sv.finish()

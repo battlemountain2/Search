@@ -3,8 +3,7 @@ import SwiftUI
 import XCTest
 @testable import Search
 
-/// The bookmark folder called Home fills a blank tab's grid: its sites by
-/// their saved titles, sixteen at most, and nothing without the folder.
+/// A blank tab shows the Home bookmark chips and a way to add the first one.
 @MainActor
 final class HomeGridTests: XCTestCase {
     override class func setUp() {
@@ -20,7 +19,7 @@ final class HomeGridTests: XCTestCase {
         defer { list.retire() }
 
         list.adopt([site("Elsewhere")])
-        XCTAssertTrue(list.homeSites.isEmpty, "no Home folder, no grid")
+        XCTAssertEqual(list.homeSites.map(\.title), ["Elsewhere"], "top-level bookmarks are the fallback")
 
         let many = (0..<20).map { site("S\($0)") }
         list.adopt([.folder("Work", [.folder("Home", [site("Nested")])]),
@@ -32,7 +31,7 @@ final class HomeGridTests: XCTestCase {
         XCTAssertEqual(list.homeSites.map(\.label), ["A"], "a change to the list shows at once")
     }
 
-    func testGridIsDrawnOnABlankTabOnlyWithSites() {
+    func testGridIsDrawnOnABlankTabEvenWithoutSites() {
         _ = NSApplication.shared
         let browser = Browser(record: WindowRecord())
         let saved = browser.bookmarks.roots
@@ -43,7 +42,11 @@ final class HomeGridTests: XCTestCase {
         func size() -> CGSize { NSHostingView(rootView: HomeGrid(browser: browser)).fittingSize }
 
         browser.bookmarks.adopt([])
-        XCTAssertEqual(size().height, 0, "nothing without a Home folder")
+        XCTAssertTrue(HomeGrid.isShowing(for: browser))
+        XCTAssertGreaterThan(size().height, 0, "the add button is drawn on its own")
+        browser.prefs.homeGrid = false
+        XCTAssertEqual(size().height, 0, "the switch also hides the standalone add button")
+        browser.prefs.homeGrid = true
         browser.bookmarks.adopt([.folder("Home", [site("A"), site("B")])])
         XCTAssertEqual(browser.active?.isBlank, true)
         XCTAssertGreaterThan(size().height, 0, "drawn for a blank tab")
@@ -73,13 +76,34 @@ final class HomeGridTests: XCTestCase {
             return HomeGrid.height(browser)
         }
         browser.bookmarks.adopt([])
-        XCTAssertEqual(drawn(), 0)
+        XCTAssertEqual(drawn(), HomeGrid.chipHeight, "one row for the add button")
         browser.bookmarks.adopt([.folder("Home", (0..<5).map { site("S\($0)") })])
-        XCTAssertEqual(drawn(), 2 * 50 + 8, "two rows of 50 and the gap between")
+        XCTAssertEqual(drawn(), HomeGrid.chipHeight, "five short labels and the add button fit on one row")
         browser.bookmarks.adopt([.folder("Home", (0..<16).map { site("S\($0)") })])
-        XCTAssertEqual(drawn(), 4 * 50 + 3 * 8, "four rows at most")
+        XCTAssertGreaterThan(drawn(), HomeGrid.chipHeight, "sixteen chips wrap to more than one row")
         browser.prefs.homeGrid = false
         XCTAssertEqual(drawn(), 0, "nothing with the switch off")
 
+    }
+
+    func testAddHomeSiteAndReorderKeepOrderAndRespectHomeFolder() throws {
+        _ = NSApplication.shared
+        let list = Bookmarks(file: "home-grid-edit-test.json")
+        defer { list.retire() }
+
+        list.adopt([.folder("Home", [site("Alpha"), site("Beta")])])
+        XCTAssertEqual(list.homeFolderID, list.roots.first?.id)
+
+        let added = list.addHomeSite(URL(string: "https://youtube.com")!, title: "")
+        XCTAssertNotNil(added)
+        XCTAssertEqual(list.homeSites.map(\.label), ["Alpha", "Beta", "youtube.com"])
+        XCTAssertNil(list.addHomeSite(URL(string: "https://youtube.com")!, title: "Duplicate"))
+
+        let gamma = try XCTUnwrap(added)
+        let alpha = try XCTUnwrap(list.homeSites.first)
+        list.reorderHomeSite(gamma.id, onto: alpha.id)
+        XCTAssertEqual(list.homeSites.map(\.label), ["youtube.com", "Alpha", "Beta"])
+        list.reorderHomeSite(gamma.id, onto: list.homeSites[2].id)
+        XCTAssertEqual(list.homeSites.map(\.label), ["Alpha", "Beta", "youtube.com"])
     }
 }

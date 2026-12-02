@@ -296,6 +296,12 @@ struct Command: Identifiable {
             guard browser.prefs.splitView else { return }
             browser.focusPane(onLeft: false)
         },
+        Command("tabs.focusTopPane", "Focus Page Above", .tabs, KeyCombo("up", control: true)) { browser in
+            _ = browser.focusPane(towardStart: true, along: .vertical)
+        },
+        Command("tabs.focusBottomPane", "Focus Page Below", .tabs, KeyCombo("down", control: true)) { browser in
+            _ = browser.focusPane(towardStart: false, along: .vertical)
+        },
         Command("tabs.focusOtherPane", "Focus Other Page", .tabs, nil) { browser in
             guard browser.prefs.splitView else { return }
             browser.focusOtherPane()
@@ -335,6 +341,7 @@ struct Command: Identifiable {
         Command("bookmarks.show", "Show Bookmarks…", .bookmarks, nil) { $0.bookmarking = true },
         Command("bookmarks.bar", "Show Bookmarks Bar", .bookmarks, KeyCombo("b", shift: true)) { browser in
             withAnimation(Motion.glide) {
+                if browser.toggleSplitBookmarksBar() { return }
                 if browser.prefs.bookmarksBar || browser.prefs.bookmarksBarOnNewTab || browser.prefs.bookmarksNewTabOnly {
                     browser.prefs.bookmarksBar = false
                     browser.prefs.bookmarksBarOnNewTab = false
@@ -668,7 +675,8 @@ extension Command {
 
     /// Split View's commands: with it off, not listed, and their keys go on
     /// to the page.
-    static let split: Set<String> = ["tabs.split", "tabs.focusLeftPane", "tabs.focusRightPane", "tabs.focusOtherPane",
+    static let split: Set<String> = ["tabs.split", "tabs.focusLeftPane", "tabs.focusRightPane", "tabs.focusTopPane",
+                                     "tabs.focusBottomPane", "tabs.focusOtherPane",
                                      "tabs.swapSplit", "tabs.separateSplit"]
     /// The AI add-on's: with it off, not listed.
     static let ai: Set<String> = ["view.summarize", "view.ask"]

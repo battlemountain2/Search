@@ -56,10 +56,42 @@ def main():
         world(False)
         s = type_in(WORDS)
         top = s["offers"][0] if s["offers"] else ["", "", ""]
-        t.ok("off, as it ships: the page is listed on top", top[1] == "visited" and top[2].endswith(PAGE), s["offers"])
+        t.ok("off, as it ships: the page is listed on top", top[1] in ("open", "visited") and top[2].endswith(PAGE), s["offers"])
         t.ok("and nothing is picked", s["picked"] == -1, s["picked"])
+        up = sv.cmd({"do": "suggest", "action": "walk", "step": -1})
+        t.ok("Up starts on a local result", up["picked"] == 0, up["offers"])
+        sv.cmd({"do": "suggest", "action": "walk", "step": -1})
+        down = sv.cmd({"do": "suggest", "action": "walk", "step": 1})
+        t.ok("Down starts on a search result", down["offers"][down["picked"]][1] in ("search", "suggested"), down["offers"])
+        sv.cmd({"do": "suggest", "action": "esc"})
+        cmd_t()
+        type_in(WORDS)
         s = go()
         t.ok("Return searches the words", not s["address"].endswith(PAGE), s["address"])
+
+        url = f"{sv.BASE}/{PAGE}"
+        cmd_t()
+        s = type_in(url)
+        t.ok("a typed URL offers its open tab without selecting the row",
+             s["picked"] == -1 and any(kind == "open" and u == url for _, kind, u in s["offers"]), s["offers"])
+        sv.cmd({"do": "suggest", "action": "walk", "step": -1})
+        go()
+        tabs = sv.cmd({"do": "tabs"})["tabs"]
+        t.ok("choosing the open tab leaves one copy", sum(tab.get("url") == url for tab in tabs) == 1, tabs)
+        cmd_t()
+        type_in(url)
+        go()
+        tabs = sv.cmd({"do": "tabs"})["tabs"]
+        t.ok("Return on the typed URL can open another copy", sum(tab.get("url") == url for tab in tabs) == 2, tabs)
+        cmd_t()
+        type_in(url)
+        for tab in tabs:
+            if tab.get("url") == url:
+                sv.sp("close", id=tab["id"])
+        time.sleep(0.4)
+        s = sv.cmd({"do": "suggest"})
+        t.ok("closing matching tabs refreshes results without retyping",
+             s["typed"] == url and not any(kind == "open" and u == url for _, kind, u in s["offers"]), s)
         sv.quit()
 
         world(True)

@@ -15,6 +15,10 @@ struct Suggestion: Identifiable, Equatable {
     var tab: UUID?
     /// Set when that open page is a pin, for the row to say so.
     var pinned = false
+    /// The typed URL already has a tab; offer switching as an explicit action.
+    var switchesToTab = false
+    var previewImage: WikipediaPreview.ImageCredit?
+    var answerMeta: QuickAnswer.Meta?
 
     enum Kind: Equatable {
         /// A page that is open right now.
@@ -30,6 +34,8 @@ struct Suggestion: Identifiable, Equatable {
         /// Words the engine itself suggested, from what was typed so far
         /// (Settings › General › Suggestions from your search engine).
         case suggested
+        case answer
+        case wikipedia
         /// Words you searched a site in the field for before, read from
         /// this window's history (SiteSearch.pastSearches).
         case searched
@@ -40,11 +46,12 @@ struct Suggestion: Identifiable, Equatable {
         case command(AddressCommand)
 
         var isCommand: Bool { if case .command = self { return true }; return false }
+        var isAboveSearchField: Bool { self == .open || self == .bookmark }
         /// A page to go to, rather than words to search for or a command.
         var isPlace: Bool {
             switch self {
             case .open, .visited, .bookmark, .known, .searched, .elsewhere: return true
-            case .search, .suggested, .command: return false
+            case .search, .suggested, .answer, .wikipedia, .command: return false
             }
         }
     }
@@ -52,8 +59,11 @@ struct Suggestion: Identifiable, Equatable {
     /// A command's row can read the same as the search for the same word
     /// ("Settings" typed with its capital), and two rows can't share a name.
     var id: String {
+        if let tab, kind == .open { return "open " + tab.uuidString }
         if kind.isCommand { return "command " + key }
         if case .suggested = kind { return "suggested " + key }
+        if case .answer = kind { return "answer " + key }
+        if case .wikipedia = kind { return "wikipedia " + url.absoluteString }
         // By the page: the same words searched on two sites are two rows.
         if case .searched = kind { return "searched " + History.identity(for: url) }
         if case .visited = kind { return History.identity(for: url) }
@@ -898,7 +908,7 @@ final class History: ObservableObject {
         ("cloudflare.com", "Cloudflare"), ("netlify.com", "Netlify"),
         ("apple.com", "Apple"), ("spotify.com", "Spotify"), ("netflix.com", "Netflix"),
         ("wikipedia.org", "Wikipedia"), ("deepl.com", "DeepL"), ("loom.com", "Loom"),
-        ("amazon.fr", "Amazon"), ("leboncoin.fr", "leboncoin"), ("lemonde.fr", "Le Monde"),
+        ("amazon.com", "Amazon"), ("imdb.com", "IMDb"), ("developer.mozilla.org", "MDN"),
     ]
 
     /// The same, prepared once for the looser search.

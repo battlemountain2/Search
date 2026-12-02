@@ -119,6 +119,20 @@ try:
     t.ok("a click on it: the player goes on to the other", player()["tab"] == a)
     tone(c, "a.pause(), 1"); select(b)
 
+    # A newer playing tab should not hide the paused tab's resume strip.
+    player(act="still")
+    until(lambda: player()["stilled"] and not player()["noisy"], within=5)
+    select(c)
+    tone(c, "a.play(), 1")
+    until(lambda: noisy(c), within=5)
+    select(b)
+    p = player()
+    t.ok("playing and paused tabs can both be reached", p["tab"] == c and p["pausedTab"] == a, p)
+    tone(c, "a.pause(), 1")
+    until(lambda: player()["tab"] == a, within=5)
+    player(act="play")
+    until(lambda: player()["noisy"], within=5)
+
     # Paused from the player, then the page goes elsewhere: nothing to play.
     player(act="still"); time.sleep(1.5)
     t.ok("paused before the page goes: it stays", player()["stilled"] is True)

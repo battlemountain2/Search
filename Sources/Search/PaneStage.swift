@@ -114,7 +114,7 @@ final class PaneStage: NSView {
             let seen = slot.frame.intersection(card)
             let short = seen.isNull ? .zero
                 : CGSize(width: slot.frame.width - seen.width, height: slot.frame.height - seen.height)
-            slot.clip(short: short, corner: corner, squareTop: squareTop)
+            slot.clip(short: short, corner: corner, squareTop: squareTop && slot.frame.minY == 0)
             // The edge would be cut on the card's far sides: none while
             // the card is short of the page.
             slot.layer?.borderWidth = corner > 0 && whole ? hairline : 0
@@ -137,7 +137,7 @@ final class PaneStage: NSView {
     var onHover: ((Tab.ID?) -> Void)?
     private var hovered: Tab.ID?
 
-    enum Action { case swap, even, separate, closeBoth }
+    enum Action { case swap, even, separate, closeBoth, changeAxis }
 
     /// Between the pages: room for the divider, and to keep it off the left
     /// page's scroll bar.
@@ -145,6 +145,7 @@ final class PaneStage: NSView {
     /// Narrower than this, a page is no use: the pair shows the focused page
     /// alone until there is room again, and stays a pair.
     static let narrowest: CGFloat = 250
+    static let shortest: CGFloat = 150
     /// How close to even the divider has to come to settle there.
     static let snap: CGFloat = 15
     /// And how far past it the pointer goes before it lets go.
@@ -289,7 +290,8 @@ final class PaneStage: NSView {
         guard let move = motion(to: tabs, split: split), window != nil else {
             // The same pages again — SwiftUI asking once more — leave a move
             // under way alone; different ones cut it short.
-            if tabs.map(\.id) != self.tabs.map(\.id) || split?.sizes != self.split?.sizes {
+            if tabs.map(\.id) != self.tabs.map(\.id) || split?.sizes != self.split?.sizes
+                || split?.axis != self.split?.axis {
                 generation += 1
                 clearPictures()
             }
@@ -321,9 +323,9 @@ final class PaneStage: NSView {
             }
         }
         self.tabs = tabs
+        if live != nil, split == nil || live?.count != tabs.count || self.split?.axis != split?.axis { live = nil }
         self.split = split
         self.focused = focused
-        if live != nil, split == nil || live?.count != tabs.count { live = nil }
         refill()
     }
 
@@ -391,14 +393,11 @@ final class PaneStage: NSView {
                 slot.layer?.borderWidth = card ? hairline : 0
                 slot.layer?.borderColor = edge
             }
-            let corners: CACornerMask = squareTop ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-                : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
             for shadow in shadows {
                 shadow.isHidden = !card
                 shadow.backgroundColor = ground
                 shadow.cornerRadius = corner
                 shadow.cornerCurve = .continuous
-                shadow.maskedCorners = corners
             }
         }
     }
@@ -428,12 +427,14 @@ final class PaneStage: NSView {
         return TabSplit.even(tabs.count)
     }
 
-    /// Room for `count` pages side by side, none narrower than `narrowest`.
+    fileprivate var stacked: Bool { split?.axis == .vertical }
+    private var length: CGFloat { stacked ? bounds.height : bounds.width }
+    private var minimum: CGFloat { stacked ? Self.shortest : Self.narrowest }
+
     private func fits(_ count: Int) -> Bool {
-        bounds.width - CGFloat(max(0, count - 1)) * Self.gutter >= CGFloat(count) * Self.narrowest
+        length - CGFloat(max(0, count - 1)) * Self.gutter >= CGFloat(count) * minimum
     }
 
-    /// Two or more pages side by side, with room enough for all.
     private var paired: Bool {
         tabs.count >= 2 && immersed == nil && fits(tabs.count)
     }
@@ -451,7 +452,7 @@ final class PaneStage: NSView {
     private func shown(_ index: Int) -> Bool {
         if tabs.count < 2 { return true }
         if let immersed { return index == immersed }
-        if fits(tabs.count) || bounds.width == 0 { return true }
+        if fits(tabs.count) || length == 0 { return true }
         return tabs[index].id == (focused ?? tabs[0].id)
     }
 
@@ -462,20 +463,22 @@ final class PaneStage: NSView {
         var grew = false // see backPages
         let lines = dividers
         if paired {
-            let widths = self.widths(room: room)
-            var x: CGFloat = 0
+            let spans = self.spans(room: room)
+            var offset: CGFloat = 0
+            func strip(_ span: CGFloat) -> CGRect {
+                stacked
+                    ? CGRect(x: 0, y: offset, width: area.width, height: span)
+                    : CGRect(x: offset, y: 0, width: span, height: area.height)
+            }
             for index in tabs.indices {
-                frames[index] = CGRect(x: x, y: 0, width: widths[index], height: area.height)
-                x += widths[index]
-                if index < lines.count {
+                frames[index] = strip(spans[index])
+                offset += spans[index]
+                if index < tabs.count - 1 {
                     let line = lines[index]
-                    if index < tabs.count - 1 {
-                        line.frame = CGRect(x: x, y: 0, width: Self.gutter, height: area.height)
-                        line.isHidden = false
-                        x += Self.gutter
-                    } else {
-                        line.isHidden = true
-                    }
+                    line.stacked = stacked
+                    line.frame = strip(Self.gutter)
+                    line.isHidden = false
+                    offset += Self.gutter
                 }
             }
             for line in lines.dropFirst(max(0, tabs.count - 1)) { line.isHidden = true }
@@ -485,7 +488,7 @@ final class PaneStage: NSView {
         }
         for (index, slot) in slots.enumerated() {
             let frame = index < frames.count ? frames[index] : .zero
-            let visible = index < tabs.count && shown(index) && frame.width > 0
+            let visible = index < tabs.count && shown(index) && !frame.isEmpty
             slot.isHidden = !visible
             // Grown, by a page not already covered for it by ⌘S's cover.
             if visible, slot.frame.width > 0,
@@ -495,9 +498,10 @@ final class PaneStage: NSView {
             }
             if slot.frame != frame { slot.frame = frame }
             if index < shadows.count {
-                // Pages run the stage's full height, so its flip is no matter.
                 let shadow = shadows[index]
                 shadow.frame = frame
+                shadow.maskedCorners = squareTop && frame.minY == 0 ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
+                    : [.layerMinXMinYCorner, .layerMaxXMinYCorner, .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
                 shadow.isHidden = corner == 0 || !visible
             }
             // No line round the page the keys go to: as a card or edge to
@@ -550,31 +554,31 @@ final class PaneStage: NSView {
         }
     }
 
-    /// The pages' width between the dividers.
-    private var room: CGFloat { bounds.width - CGFloat(max(0, tabs.count - 1)) * Self.gutter }
+    /// The pages' combined span between the dividers.
+    private var room: CGFloat { length - CGFloat(max(0, tabs.count - 1)) * Self.gutter }
 
-    /// Neither page narrower than `narrowest` while both are on screen.
-    private func clampLeft(_ left: CGFloat, room: CGFloat) -> CGFloat {
-        min(max(left, Self.narrowest), room - Self.narrowest)
+    /// Neither page smaller than the minimum while both are on screen.
+    private func clampFirst(_ left: CGFloat, room: CGFloat) -> CGFloat {
+        min(max(left, minimum), room - minimum)
     }
 
-    /// Each page's width from its share, none narrower than `narrowest`:
+    /// Each page's span from its share, none smaller than the minimum:
     /// what a page under it is short is taken from the others, in
     /// proportion to what they have over it. Of two, the first page's
     /// share clamped, as it always was.
-    private func widths(room: CGFloat) -> [CGFloat] {
+    private func spans(room: CGFloat) -> [CGFloat] {
         let shares = self.shares
         if shares.count == 2 {
-            let left = clampLeft(room * CGFloat(shares[0]), room: room)
+            let left = clampFirst(room * CGFloat(shares[0]), room: room)
             return [left, room - left]
         }
-        var widths = shares.map { room * CGFloat($0) }
-        let short = widths.reduce(0) { $0 + max(0, Self.narrowest - $1) }
-        guard short > 0 else { return widths }
-        let spare = widths.reduce(0) { $0 + max(0, $1 - Self.narrowest) }
-        guard spare > 0 else { return Array(repeating: room / CGFloat(widths.count), count: widths.count) }
-        widths = widths.map { $0 < Self.narrowest ? Self.narrowest : $0 - ($0 - Self.narrowest) / spare * short }
-        return widths
+        var spans = shares.map { room * CGFloat($0) }
+        let short = spans.reduce(0) { $0 + max(0, minimum - $1) }
+        guard short > 0 else { return spans }
+        let spare = spans.reduce(0) { $0 + max(0, $1 - minimum) }
+        guard spare > 0 else { return Array(repeating: room / CGFloat(spans.count), count: spans.count) }
+        spans = spans.map { $0 < minimum ? minimum : $0 - ($0 - minimum) / spare * short }
+        return spans
     }
 
     // MARK: - a divider, held
@@ -584,13 +588,13 @@ final class PaneStage: NSView {
         let room = self.room
         // Of three or four, as drawn, so the pages don't jump when the hand
         // first moves; of two, as kept, as it always was.
-        live = tabs.count > 2 && room > 0 ? widths(room: room).map { Double($0 / room) } : shares
+        live = tabs.count > 2 && room > 0 ? spans(room: room).map { Double($0 / room) } : shares
         liveIndex = index
         let pair = live![index] + live![index + 1]
         snapped = abs(live![index] - pair / 2) < 0.0001
     }
 
-    fileprivate func dividerMoved(to x: CGFloat) {
+    fileprivate func dividerMoved(to position: CGFloat) {
         guard var shares = live, liveIndex + 1 < shares.count else { return }
         let room = self.room
         guard room > 0 else { return }
@@ -599,7 +603,7 @@ final class PaneStage: NSView {
         // the others stay as they are.
         let start = CGFloat(shares[..<index].reduce(0, +)) * room + CGFloat(index) * Self.gutter
         let both = CGFloat(shares[index] + shares[index + 1]) * room
-        var left = clampLeft(x - Self.gutter / 2 - start, room: both)
+        var left = clampFirst(position - Self.gutter / 2 - start, room: both)
         let even = both / 2
         if snapped {
             if abs(left - even) > Self.unsnap { snapped = false } else { left = even }
@@ -841,6 +845,15 @@ final class PaneDivider: NSView {
         didSet { if card != oldValue { needsDisplay = true } }
     }
 
+    var stacked = false {
+        didSet {
+            guard stacked != oldValue else { return }
+            needsLayout = true
+            window?.invalidateCursorRects(for: self)
+        }
+    }
+
+    private var resizeCursor: NSCursor { stacked ? .resizeUpDown : .resizeLeftRight }
     private let pill = CALayer()
     private let seam = CALayer()
     private var hovering = false
@@ -883,11 +896,13 @@ final class PaneDivider: NSView {
     }
 
     private func place() {
-        let length = min(bounds.height, lit ? Grip.lit : Grip.rest)
-        pill.frame = CGRect(x: (bounds.width - Grip.width) / 2, y: (bounds.height - length) / 2,
-                            width: Grip.width, height: length)
+        let length = min(stacked ? bounds.width : bounds.height, lit ? Grip.lit : Grip.rest)
+        func centered(width: CGFloat, height: CGFloat) -> CGRect {
+            CGRect(x: (bounds.width - width) / 2, y: (bounds.height - height) / 2, width: width, height: height)
+        }
+        pill.frame = stacked ? centered(width: length, height: Grip.width) : centered(width: Grip.width, height: length)
         pill.cornerRadius = Grip.width / 2
-        seam.frame = CGRect(x: (bounds.width - 1) / 2, y: 0, width: 1, height: bounds.height)
+        seam.frame = stacked ? centered(width: bounds.width, height: 1) : centered(width: 1, height: bounds.height)
     }
 
     private func light(_ on: Bool) {
@@ -907,7 +922,7 @@ final class PaneDivider: NSView {
     }
 
     override func resetCursorRects() {
-        addCursorRect(bounds, cursor: .resizeLeftRight)
+        addCursorRect(bounds, cursor: resizeCursor)
     }
 
     override func updateTrackingAreas() {
@@ -945,8 +960,9 @@ final class PaneDivider: NSView {
 
     override func mouseDragged(with event: NSEvent) {
         guard dragging, let stage else { return }
-        NSCursor.resizeLeftRight.set()
-        stage.dividerMoved(to: stage.convert(event.locationInWindow, from: nil).x)
+        resizeCursor.set()
+        let point = stage.convert(event.locationInWindow, from: nil)
+        stage.dividerMoved(to: stacked ? point.y : point.x)
     }
 
     override func mouseUp(with event: NSEvent) {
@@ -965,7 +981,9 @@ final class PaneDivider: NSView {
     override func menu(for event: NSEvent) -> NSMenu? {
         let menu = NSMenu()
         let all = (stage?.pageCount ?? 2) > 2 ? "Close All" : "Close Both"
-        for (title, symbol, action) in [("Swap Pages", "arrow.left.arrow.right", PaneStage.Action.swap),
+        let layout = stacked ? ("Arrange Side by Side", "rectangle.split.2x1") : ("Stack Pages", "rectangle.split.1x2")
+        for (title, symbol, action) in [(layout.0, layout.1, PaneStage.Action.changeAxis),
+                                        ("Swap Pages", "arrow.left.arrow.right", PaneStage.Action.swap),
                                         ("Even Out", "rectangle.split.2x1", .even),
                                         ("Separate", "rectangle.portrait.on.rectangle.portrait", .separate),
                                         (all, "xmark.square", .closeBoth)] {
@@ -1016,7 +1034,8 @@ extension PaneStage {
     fileprivate func motion(to next: [Tab], split next2: TabSplit?) -> Move? {
         let old = tabs.map(\.id), new = next.map(\.id)
         defer { dragged = false }
-        guard fits(max(2, old.count, new.count)), immersedID == nil, !old.isEmpty else { return nil }
+        guard (split == nil || next2 == nil || split?.axis == next2?.axis),
+              fits(max(2, old.count, new.count)), immersedID == nil, !old.isEmpty else { return nil }
         // One page more, the others as they were: the new one arriving.
         if new.count == old.count + 1, old.allSatisfy(new.contains), let other = new.first(where: { !old.contains($0) }) {
             return .enter(other)
@@ -1121,7 +1140,7 @@ extension PaneStage {
             // Moving as a card, when the pages are cards.
             view.layer?.cornerRadius = corner
             view.layer?.cornerCurve = .continuous
-            if squareTop { view.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner] }
+            if squareTop && start.minY == 0 { view.layer?.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner] }
             view.layer?.masksToBounds = corner > 0
             addSubview(view, positioned: .below, relativeTo: divider)
             self.pictures.append(view)

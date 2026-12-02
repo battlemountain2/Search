@@ -1,29 +1,35 @@
-# Search
+# Search Browser Personal Fork
 
-A small, fast, quiet web browser for the Mac, by [Office Commun](https://officecommun.com).
+A macOS WebKit browser fork maintained in `battlemountain2/Search`. Based on [Search by Office Commun](https://github.com/driceroland/Search), it adds a configurable toolbar, a command palette, web app installation, and expanded privacy controls.
 
-![Search, with its tabs down the left and a page taking the rest of the window](.github/screenshot.png)
+**[Build the fork](#building-it)** · **[Office Commun's upstream downloads](https://searchbrowser.app)**
 
-**[Download for macOS →](https://searchbrowser.app)** · macOS 14 or later · free · about 14 MB
+## What this fork adds
 
-Or with [Homebrew](https://brew.sh): `brew install --cask driceroland/tap/search`
+- **Dynamic Mode** adds a compact toolbar above or integrated with the page, with optional page-color matching, bookmarks, page actions, and extension controls.
+- **Command palette** combines open tabs, bookmarks, and browser commands under `⌘K`.
+- **Address search** labels result sources, lets you switch to an already-open tab, and offers local quick answers and optional Wikipedia previews.
+- **New Tab bookmarks** can be added, edited, and reordered below the address field.
+- **Sidebar media** provides previews, playback controls, and a way back to recently paused media.
+- **Enhanced Shield** supports uBlock and EasyList filter packs, custom filters, and optional page scriptlets in Settings › Privacy.
+- **Installable web apps** let supported sites open in dedicated macOS windows.
+- **Little Window controls** include always-on-top, opacity, click-through, and corner snapping.
+- **Copy tools** include automatic tracking cleanup and `⇧⌘K` to copy a Markdown link.
+
+## Planned
+
+Slash commands, in-browser AI chat, and research tools are planned. The current local `search-mcp` integration lets external coding agents use Search.
 
 ---
 
-## What it is
-
-Search is a browser with nothing in the way. A row of tabs — down the left, or across the top if you prefer — and the page. There is no toolbar, no start page, no sidebar of suggestions, no account to sign into, nothing that wants your attention. You type an address or a few words in one field and you are on the page.
-
-It uses **WebKit**, the engine already inside every Mac (it is what Safari runs on). That is why the whole app is about 14 MB on disk and opens instantly: there is no second copy of Chromium to download, update and keep in memory.
-
-It was built by a design studio that spends its whole day in a browser and was tired of the ones that had become products. This one is a tool.
+Search uses the Mac's system WebKit engine. Tabs can run down the side of the window or across the top.
 
 ## What it does
 
-- **One field.** Type an address and you go there; type words and you search. It finishes addresses from your own history and never sends what you type anywhere until you press Return.
+- **One field.** Open addresses, finish addresses from history, and search with your chosen engine. Engine suggestions are optional in Settings.
 - **Tabs that stay out of the way.** Pin the pages you keep open all day and they shrink to a letter or their icon. Tabs from your last session come back instantly and cost nothing until you click them. `⌘K` lists your open tabs by name.
 - **Keep an important site running.** Enable Keep selected sites awake in Settings › Tabs, then choose Keep This Site Awake in the site card. It prevents sleeping and automatic closure, even under memory pressure, at the cost of more memory. Private choices last only in that tab; manual closing still works.
-- **Two pages side by side.** Turn on Split View in Settings › Tabs, then drag a tab onto a page or choose Tabs › Split Current Page. Drag the divider to resize the panes; the outlined pane receives page commands. Pairs and their widths come back with their Space, including after a restart.
+- **Split View.** Turn on Split View in Settings › Tabs, then drag a tab onto a page or choose Tabs › Split Current Page. Choose Side by Side or Stacked under Tabs › Split Layout. Drag the divider to resize the panes. The layout and pane sizes come back with their Space after a restart.
 - **Reading mode.** `⇧⌘R` strips a page down to the article.
 - **Hide anything, for good.** `⇧⌘H`, then click a cookie banner, a newsletter overlay, a rail of "related" nonsense — it goes, and it is still gone on that site next time, before the page has drawn a single frame.
 - **An ad blocker that runs before the page.** Third-party trackers and ad networks are stopped at the network level, so there is nothing to render and nothing to slow down. On by default, off per site if something breaks.
@@ -33,7 +39,7 @@ It was built by a design studio that spends its whole day in a browser and was t
 - **A wall behind the blank tab, if you like.** Settings › Themes paints it with a scenic mural, a pack of stickers, a colour, a gradient or a picture of your own, in light and dark, drawn once and kept so it costs nothing while you browse. Off until you choose one.
 - **Bookmarks, history, downloads** — each a panel, each searchable, each one keystroke away.
 - **Chrome extensions, without Chrome.** Paste a Chrome Web Store link in Settings › Extensions, or open the extension's page in Search and press Add. It runs on WebKit's own extension engine — the one Safari uses — and where Chrome has APIs WebKit doesn't (bookmarks, history, downloads, side panel, offscreen documents, fonts, notifications, speech, OAuth sign-in), Search fills them in itself. They live behind the puzzle button; pin the ones you use often. Building your own? Load its folder as an unpacked extension and press Reload after each change, as in Chrome's developer mode. macOS 15.4 or later.
-- **Updates itself, quietly.** Once a day it checks for a newer build, downloads it, verifies it is signed by Office Commun, and swaps it in for the next launch. Nothing restarts on its own.
+- **Distribution.** The inherited updater uses Office Commun's feed. Build the fork from this repository to get fork changes.
 
 ## What it doesn't do
 
@@ -41,21 +47,20 @@ On purpose:
 
 - No extension you have to install to feel at home. Blocking ads, hiding clutter, reading mode, picture-in-picture and passwords are built in; extensions are there for everything else.
 - No account and no cloud of ours. Your history and passwords are on your Mac and nowhere else. Sync with iCloud keeps your open tabs, pins, spaces, bookmarks and a few settings in your own iCloud, end to end encrypted: on for a new install once you leave the welcome, where its switch is, and off for a Search you had before until you turn it on.
-- No telemetry, no analytics, no crash reports sent anywhere. The only things that leave your Mac are the pages you ask for, their icons, one small request a day to see whether there is a newer version, and, while they are on, Sync with iCloud and Handoff (below).
-- One window. Tabs are the only kind of "new" there is.
+- Search suggestions contact the chosen search engine. Optional Rich search previews send eligible queries to English Wikipedia and can fetch credited thumbnails from Wikimedia Commons. Search may fetch icons for bookmark chips and address results from the sites they represent. Enhanced Shield downloads enabled filter packs from their maintainers. The inherited updater checks Office Commun's feed.
 
 ## Privacy, concretely
 
 | What | Where it is | Who can read it |
 |---|---|---|
-| Passwords | The macOS login keychain, as ordinary keychain items tagged `Search` | Search, signed by Office Commun. Any other app triggers the system's permission dialog. |
+| Passwords | The macOS login keychain, as ordinary keychain items tagged `Search` | macOS controls access based on the app's signing identity. |
 | History, bookmarks, open tabs, hidden elements | Small JSON files in `~/Library/Application Support/Search/` | You. |
 | Cookies and site data | WebKit's own store for the app | The sites that set them, as in any browser. |
 | Extensions | Unpacked in `~/Library/Application Support/Search/Extensions/`, their data in WebKit's extension store | Each extension, within the permissions you accepted when adding it. |
 | News by email, the iPhone beta | Only if you type your email and press Join or Ask (the What's New card, the welcome, Settings › About): one HTTPS POST to searchbrowser.app with the address, where you pressed (`app-whats-new`, `app-welcome`, `app-settings`), which Mac download you have and, if ticked, that you want the iPhone beta. Your Mac keeps two yes/no flags, never the address. See `OptIn.swift`. | Office Commun, to send those emails through Resend; every one has a link to stop them, and hello@searchbrowser.app removes the address. |
 | Sync with iCloud | While it is on (Settings › General; on for a new install from the moment you leave the welcome, off for a Search you had before until you turn it on): open tabs, pins, spaces, bookmarks, your search engine (and its suggestions address) and look, in Search's own zone of your private iCloud database, their contents end to end encrypted. Never private tabs, history, passwords, cookies or sign-ins. See `SYNC.md` and `ICloudSync.swift`. | You, on your devices signed in to your Apple Account. Not Office Commun: there is no server of ours. |
 | Handoff | While it is on (Settings › General; on for a new install from the moment you leave the welcome, off for a Search you had before until you turn it on): the address and title of the page in front, handed to macOS, which offers it to your iPhone, iPad and other Macs. Never a private tab. See `Handoff.swift`. | Your devices signed in to your Apple Account, through Apple's Handoff. |
-| Anything else | Nowhere. There is no server. | — |
+| Enhanced Shield filter packs | Cached in `~/Library/Application Support/Search/ShieldLists/` | The fork fetches enabled packs from the published list sources. |
 
 A **private tab** (`⇧⌘N`) has its own cookie jar and leaves nothing behind when it closes.
 
@@ -66,7 +71,7 @@ Apps you allow in System Settings › Privacy & Security › Automation can read
 | | |
 |---|---|
 | `⌘L` address · `⌘K` switch tab · `⌘T` new tab · `⌘W` close · `⇧⌘T` reopen | `⌘[` `⌘]` back, forward · `⇧⌘[` `⇧⌘]` previous, next tab · `⌘1`–`⌘9` jump |
-| `⇧⌘S` tabs down the left or across the top · `⌘S` fold the sidebar away · `⇧⌘B` bookmark this page | `⇧⌘R` reading mode · `⇧⌘P` float the video · `⇧⌘H` hide something · `⇧⌘U` what is hidden here |
+| `⇧⌘S` tabs down the left or across the top · `⌘S` fold the sidebar away · `⇧⌘B` toggle bookmarks bar | `⇧⌘R` reading mode · `⇧⌘P` float the video · `⇧⌘H` hide something · `⇧⌘U` what is hidden here |
 | `⌘F` find · `⌘D` duplicate tab · `⇧⌘C` copy address · `⇧⌘V` paste and go | `⌘Y` history · `⇧⌘J` downloads · `⌘,` settings · `⌥⌘L` passwords |
 
 Space keys (Control+1–9 by default) and the modifier used to peek at a link can be changed in Settings › Shortcuts while those features are enabled.
@@ -75,7 +80,7 @@ Space keys (Control+1–9 by default) and the modifier used to peek at a link ca
 
 `⌃Tab` and `⌃⇧Tab` walk along the row of tabs; `Tab` stays the page's, for moving through a form. `esc` puts away whatever is open.
 
-With Split View on, `⌥⌘N` splits the current page and `⌃⌘←` / `⌃⌘→` go from one page to the other. `⌘W` closes the focused tab and gives the remaining page the whole area. Tabs › Separate Split Tabs keeps both tabs open separately.
+With Split View on, `⌥⌘N` splits the current page. Use `⌃⌘←` / `⌃⌘→` to focus side-by-side panes or `⌃⌘↑` / `⌃⌘↓` to focus stacked panes. `⌘W` closes the focused tab. Tabs › Separate Split Tabs keeps the tabs open separately.
 
 ---
 
@@ -90,6 +95,13 @@ So anyone can read exactly what a browser handling their passwords and history i
 - macOS 14 or later, Xcode 16 / Swift 6 toolchain
 - `swift build` — runs the app straight from the SwiftPM binary
 - `./build.sh` — assembles a real, double-clickable `Search.app` in `build/`, ad-hoc signed so it runs on your own Mac. `SEARCH_DEV=1 ./build.sh` makes it a dev build, on a yellow icon and named for its branch (`Search-split-view` from `claude/split-view-4a6927`), so it's never mistaken for an installed Search or for another worktree's build; `SEARCH_FEATURE=name` picks the name. It shares the installed app's settings and its bundle id, so while both run, a link from another app may land in either
+
+The fork's Apple Silicon release binaries were also built with the macOS 26.5 Command Line Tools SDK:
+
+```sh
+SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk \
+  swift build -c release --arch arm64 --disable-sandbox -debug-info-format none
+```
 
 A build you make yourself won't be notarized or carry Office Commun's Developer ID, so the first launch needs a right-click → Open (or an allow in System Settings → Privacy & Security). That's expected — it's the same thing that happens with any app that isn't from the App Store or a notarized DMG. Your own build also keeps its passwords apart from a signed Search's: the keychain tells the two apart by their signatures.
 

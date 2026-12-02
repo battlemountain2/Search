@@ -61,6 +61,7 @@ final class Favicons {
     private var pendingImages: [String: Data] = [:]
     private var busy: Set<String> = []
     private var missing: Set<String> = []
+    private var missingSites: Set<String> = []
     /// Icon addresses that came back with nothing usable this session.
     private var failed: Set<URL> = []
     /// Icon addresses that gave no answer twice, and when each may be asked
@@ -96,6 +97,7 @@ final class Favicons {
         dropped.removeAll()
         loaded = true
         missing.removeAll()
+        missingSites.removeAll()
         failed.removeAll()
         unreachable.removeAll()
         absent.removeAll()
@@ -271,6 +273,64 @@ final class Favicons {
         return lookup(site, page: Favicons.page(url), shy: shy)
     }
 
+    /// Fetches a site's icon from its root document metadata and `/favicon.ico`
+    /// fallback without needing an open tab, for suggested known sites and
+    /// unvisited places on a fresh profile.
+    func fetchSiteNow(for url: URL) async {
+        guard url.scheme?.hasPrefix("http") == true, let site = Favicons.site(url) else { return }
+        load()
+        guard cached(for: url) == nil else { return }
+        let busyKey = "site:" + site
+        guard !busy.contains(busyKey), !missingSites.contains(site) else { return }
+        busy.insert(busyKey)
+        defer { busy.remove(busyKey) }
+
+        let rootURL = Favicons.siteRoot(for: url)
+        let dark = Favicons.dark
+        let session = URLSession(configuration: {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 6
+            ProxyNetwork.stamp(config)
+            return config
+        }())
+        defer { session.invalidateAndCancel() }
+
+        let (candidates, responded) = await Favicons.siteCandidates(for: rootURL, dark: dark, session: session)
+        await download(
+            candidates,
+            site: site,
+            page: "/",
+            dark: dark,
+            shy: false,
+            again: false,
+            provisional: true,
+            recordMissing: false
+        )
+        if cached(for: url) == nil, responded || !candidates.contains(where: { (unreachable[$0] ?? .distantPast) > Date() }) {
+            missingSites.insert(site)
+        }
+    }
+
+    /// A non-tab request uses only the site's scheme, host, and port so paths
+    /// or query parameters on a bookmark are never sent over the network.
+    nonisolated static func siteRoot(for url: URL) -> URL {
+        var parts = URLComponents()
+        parts.scheme = url.scheme
+        parts.host = url.host
+        parts.port = url.port
+        parts.path = "/"
+        return parts.url ?? url
+    }
+
+    func fetchSite(for url: URL) {
+        guard url.scheme?.hasPrefix("http") == true, let site = Favicons.site(url) else { return }
+        load()
+        guard cached(for: url) == nil else { return }
+        let busyKey = "site:" + site
+        guard !busy.contains(busyKey), !missingSites.contains(site) else { return }
+        Task { await fetchSiteNow(for: url) }
+    }
+
     /// An extension's own page wears the extension's icon, as it does in
     /// Chrome. It can't be fetched the way a site's is (`fetch` only goes to
     /// http and https), so without this the tab showed the first letter of
@@ -377,6 +437,7 @@ final class Favicons {
     /// asks again for one where the site may have a variant not yet seen.
     func relook(_ tabs: [Tab]) {
         missing = []
+        missingSites = []
         failed = []
         for tab in tabs {
             guard let url = tab.address else { continue }
@@ -470,7 +531,16 @@ final class Favicons {
         return .any
     }
 
-    func download(_ candidates: [URL], site: String, page: String, dark: Bool, shy: Bool, again: Bool = true) async {
+    func download(
+        _ candidates: [URL],
+        site: String,
+        page: String,
+        dark: Bool,
+        shy: Bool,
+        again: Bool = true,
+        provisional: Bool = false,
+        recordMissing: Bool = true
+    ) async {
         let busyKey = site + page
         defer { busy.remove(busyKey) }
         let session = URLSession(configuration: {
@@ -493,7 +563,7 @@ final class Favicons {
             let other = Favicons.ident(candidate.absoluteString + (dark ? " light" : " dark"))
             // Another page of the site wears the same file, and it is fresh.
             if !shy, let ident = [drawn, plain].first(where: Favicons.fresh), let image = known(ident) {
-                wear(ident, image, site: site, page: page, dark: dark, shy: shy)
+                wear(ident, image, site: site, page: page, dark: dark, shy: shy, provisional: provisional)
                 return
             }
             // The other look was drawn from an SVG kept beside it, and is
@@ -534,7 +604,7 @@ final class Favicons {
                 if let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff),
                    let png = rep.representation(using: .png, properties: [:]) { shyImages[ident] = png }
             } else { keep(image, for: ident, svg: sent ? data : nil) }
-            wear(ident, image, site: site, page: page, dark: dark, shy: shy)
+            wear(ident, image, site: site, page: page, dark: dark, shy: shy, provisional: provisional)
             return
         }
         // Unreachable once more, a moment later: the first requests an app
@@ -544,7 +614,16 @@ final class Favicons {
         if !unanswered.isEmpty {
             if again {
                 try? await Task.sleep(for: .seconds(3))
-                await download(candidates, site: site, page: page, dark: dark, shy: shy, again: false)
+                await download(
+                    candidates,
+                    site: site,
+                    page: page,
+                    dark: dark,
+                    shy: shy,
+                    again: false,
+                    provisional: provisional,
+                    recordMissing: recordMissing
+                )
             } else {
                 for candidate in unanswered { unreachable[candidate] = Date() + Favicons.backoff }
             }
@@ -554,7 +633,7 @@ final class Favicons {
         guard asked else { return }
         // Not asked again this session: hammering a site for an icon it
         // doesn't have is exactly the kind of thing a quiet browser doesn't do.
-        missing.insert(busyKey)
+        if recordMissing { missing.insert(busyKey) }
     }
 
     /// An oversized answer is a failed icon, not an unanswered request.
@@ -571,12 +650,12 @@ final class Favicons {
         return (data, response)
     }
 
-    private func wear(_ ident: String, _ image: NSImage, site: String, page: String, dark: Bool, shy: Bool) {
+    private func wear(_ ident: String, _ image: NSImage, site: String, page: String, dark: Bool, shy: Bool, provisional: Bool = false) {
         // One that stood for the whole site goes once a page says otherwise.
         let before = (shy ? shyPages : pages)[site]?[page]
-        var kept = before.flatMap { $0.seen > 0 ? $0 : nil } ?? Page(seen: 0)
+        var kept = before.flatMap { $0.seen > 0 || provisional ? $0 : nil } ?? Page(seen: 0)
         if dark { kept.dark = ident } else { kept.light = ident }
-        kept.seen = Date().timeIntervalSince1970
+        if !provisional { kept.seen = Date().timeIntervalSince1970 }
         if shy {
             shyPages[site, default: [:]][page] = kept
         } else {
@@ -705,6 +784,109 @@ final class Favicons {
         // The same address twice is a wasted request.
         var seen = Set<String>()
         return list.filter { seen.insert($0.absoluteString).inserted }
+    }
+
+    /// Discovers candidate icon URLs from a site's root HTML `<head>` plus
+    /// `/favicon.ico` fallbacks without executing any scripts.
+    static func siteCandidates(for rootURL: URL, dark: Bool, session: URLSession) async -> ([URL], Bool) {
+        var declared: [[String: String]] = []
+        var baseURL = rootURL
+        var responded = false
+        if let (html, finalURL, ok) = try? await readPageHead(rootURL, session: session) {
+            responded = ok
+            baseURL = finalURL
+            declared = declaredIcons(inHTML: html)
+        }
+        var list = rank(declared, page: baseURL, dark: dark)
+        if let rootFallback = URL(string: "/favicon.ico", relativeTo: rootURL)?.absoluteURL,
+           !list.contains(rootFallback) {
+            list.append(rootFallback)
+        }
+        if let host = rootURL.host()?.lowercased(), !host.hasPrefix("www.") {
+            var wwwParts = URLComponents(url: rootURL, resolvingAgainstBaseURL: false)
+            wwwParts?.host = "www." + host
+            wwwParts?.path = "/favicon.ico"
+            if let wwwFallback = wwwParts?.url, !list.contains(wwwFallback) {
+                list.append(wwwFallback)
+            }
+        }
+        return (list, responded)
+    }
+
+    nonisolated private static func readPageHead(_ url: URL, session: URLSession) async throws -> (String, URL, Bool) {
+        let (bytes, response) = try await session.bytes(from: url)
+        defer { bytes.task.cancel() }
+        let responded = response is HTTPURLResponse
+        guard (response as? HTTPURLResponse).map({ (200..<300).contains($0.statusCode) }) ?? true else {
+            return ("", response.url ?? url, responded)
+        }
+        if let mime = response.mimeType?.lowercased(), !mime.contains("html") {
+            return ("", response.url ?? url, responded)
+        }
+        let limit = 131_072
+        guard response.expectedContentLength < 4_000_000 || response.expectedContentLength < 0 else {
+            return ("", response.url ?? url, responded)
+        }
+        var data = Data()
+        data.reserveCapacity(16_384)
+        let closingHead = Data("</head>".utf8)
+        for try await byte in bytes {
+            data.append(byte)
+            if data.count >= limit { break }
+            if data.count.isMultiple(of: 1024),
+               let headText = String(data: data, encoding: .utf8)?.lowercased(),
+               headText.contains("</head>") {
+                break
+            }
+            if data.suffix(closingHead.count) == closingHead { break }
+        }
+        let html = String(data: data, encoding: .utf8) ?? String(decoding: data, as: UTF8.self)
+        return (html, response.url ?? url, responded)
+    }
+
+    nonisolated private static let linkTagRegex = try! NSRegularExpression(pattern: "<link\\b[^>]*>", options: [.caseInsensitive])
+    nonisolated private static let attrRegex = try! NSRegularExpression(
+        pattern: "([a-zA-Z_:][-a-zA-Z0-9_:.]*)\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"'=<>`]+))",
+        options: []
+    )
+    nonisolated private static let iconRelTokens: Set<String> = [
+        "icon", "apple-touch-icon", "apple-touch-icon-precomposed", "fluid-icon"
+    ]
+
+    nonisolated static func declaredIcons(inHTML html: String) -> [[String: String]] {
+        let headSlice: String
+        if let range = html.range(of: "</head>", options: .caseInsensitive) {
+            headSlice = String(html[..<range.upperBound])
+        } else {
+            headSlice = html
+        }
+        let ns = headSlice as NSString
+        let matches = linkTagRegex.matches(in: headSlice, range: NSRange(location: 0, length: ns.length))
+        var out: [[String: String]] = []
+        for match in matches {
+            let tag = ns.substring(with: match.range)
+            let tagNS = tag as NSString
+            let attrs = attrRegex.matches(in: tag, range: NSRange(location: 0, length: tagNS.length))
+            var dict: [String: String] = [:]
+            for attr in attrs {
+                let name = tagNS.substring(with: attr.range(at: 1)).lowercased()
+                let valueRange = [2, 3, 4].map { attr.range(at: $0) }.first { $0.location != NSNotFound }
+                guard let valueRange else { continue }
+                dict[name] = tagNS.substring(with: valueRange)
+            }
+            guard let rel = dict["rel"]?.lowercased(), let href = dict["href"], !href.isEmpty else { continue }
+            let tokens = Set(rel.split(whereSeparator: \.isWhitespace).map(String.init))
+            guard !tokens.contains("mask-icon"), !tokens.isDisjoint(with: iconRelTokens) else { continue }
+            let resolvedHref = href.replacingOccurrences(of: "&amp;", with: "&")
+            out.append([
+                "href": resolvedHref,
+                "rel": rel,
+                "sizes": (dict["sizes"] ?? "").lowercased(),
+                "type": (dict["type"] ?? "").lowercased(),
+                "media": (dict["media"] ?? "").lowercased(),
+            ])
+        }
+        return out
     }
 
     /// A data: address as a page writes it, `<` and spaces left as they

@@ -2,12 +2,12 @@ import SwiftUI
 
 extension Browser {
     /// The bar above the page asked for, for the tab on screen: with
-    /// Settings › Show the bookmarks bar only on new tabs, only while that
-    /// tab is a new one (idea 1082).
+    /// Settings › Show the bookmarks bar only on new tabs. An active split
+    /// has its own temporary visibility, set by the bookmarks shortcut.
     var bookmarksBarForTab: Bool {
-        let isNew = active == nil || (active?.isBlank ?? true)
+        if let split = activeSplit { return splitBookmarksBarID == split.id }
         if prefs.bookmarksBarOnNewTab || prefs.bookmarksNewTabOnly {
-            return isNew
+            return active?.isBlank ?? true
         }
         return prefs.bookmarksBar
     }
@@ -43,8 +43,8 @@ struct BookmarksBar: View {
     /// The » at the end, and the space before it.
     static let more: CGFloat = 22 + 4
 
-    /// Each one's width as laid out, by id.
-    @State private var widths: [Bookmark.ID: CGFloat] = [:]
+    /// Each bookmark's frame as laid out, by id.
+    @State private var frames: [Bookmark.ID: CGRect] = [:]
     /// The bar's own width.
     @State private var room: CGFloat = 0
 
@@ -65,7 +65,7 @@ struct BookmarksBar: View {
     var body: some View {
         let _ = Bench.count("bar")
         let roots = bookmarks.roots
-        let shown = room > 0 ? BookmarksBar.fit(roots.map { widths[$0.id] ?? 0 }, room: room) : roots.count
+        let shown = room > 0 ? BookmarksBar.fit(roots.map { frames[$0.id]?.width ?? 0 }, room: room) : roots.count
         let hidden = Array(roots.dropFirst(shown))
         let _ = Bench.barHides(browser, hidden)
         // The row over the bar rather than in it: a row longer than the
@@ -73,33 +73,7 @@ struct BookmarksBar: View {
         Color.clear.overlay(alignment: .leading) {
             HStack(spacing: BookmarksBar.gap) {
                 ForEach(Array(roots.enumerated()), id: \.element.id) { index, node in
-                    Item(node: node, iconsOnly: browser.prefs.bookmarksIconsOnly) {
-                        if node.isFolder {
-                            BookmarkMenu.shared.popUp(node)
-                        } else if let text = node.url, let url = URL(string: text) {
-                            browser.openBookmark(url)
-                        }
-                    }
-                    .overlay {
-                        // A middle-click: a bookmark in a new tab behind, a
-                        // folder's bookmarks each in one (idea 959), as Brave
-                        // and Firefox do; a folder's ⌘-click too, as Chrome
-                        // does. A plain click still opens its menu, and a
-                        // bookmark's ⌘-click is its own (openBookmark).
-                        if let url = node.url.flatMap(URL.init(string:)) {
-                            MiddleClick { browser.pickBookmark(url, inNewTab: true) }
-                        } else if node.isFolder {
-                            MiddleClick(command: true) { browser.openAll(node) }
-                        }
-                    }
-                    .contextMenu { BookmarkActions(browser: browser, bookmarks: bookmarks, node: node) }
-                    .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
-                        widths[node.id] = $0.width
-                        Bench.barLaid(node.id, $0)
-                    }
-                    .opacity(index < shown ? 1 : 0)
-                    .allowsHitTesting(index < shown)
-                    .accessibilityHidden(index >= shown)
+                    bookmarkItem(node, visible: index < shown, targets: roots.prefix(shown))
                 }
             }
             .fixedSize(horizontal: true, vertical: false)
@@ -147,7 +121,16 @@ struct BookmarksBar: View {
             }
         }
         .background {
-            if ground == .card || ground == .frame || browser.glassy {
+            if ground == .continuous {
+                ZStack {
+                    if !browser.glassy { Palette.ground }
+                    if browser.prefs.toolbarMatchesPage {
+                        ToolbarTint(tab: browser.active, wash: browser.glassy ? nil : browser.wash)
+                    } else if !browser.glassy {
+                        SpaceWash(look: browser.wash)
+                    }
+                }
+            } else if ground == .card || ground == .frame || browser.glassy {
                 Color.clear
             } else {
                 ZStack {
@@ -160,6 +143,46 @@ struct BookmarksBar: View {
             if ground == .own && !browser.prefs.zenBorderless && !browser.prefs.zenTopBar {
                 Rectangle().fill(Palette.hairline).frame(height: 0.5)
             }
+        }
+    }
+
+    private func bookmarkItem(_ node: Bookmark, visible: Bool, targets: ArraySlice<Bookmark>) -> some View {
+        Item(node: node, iconsOnly: browser.prefs.bookmarksIconsOnly) {
+            if node.isFolder {
+                BookmarkMenu.shared.popUp(node)
+            } else if let text = node.url, let url = URL(string: text) {
+                browser.openBookmark(url)
+            }
+        }
+        .overlay {
+            // A middle-click: a bookmark in a new tab behind, a
+            // folder's bookmarks each in one (idea 959), as Brave
+            // and Firefox do; a folder's ⌘-click too, as Chrome
+            // does. A plain click still opens its menu, and a
+            // bookmark's ⌘-click is its own (openBookmark).
+            if let url = node.url.flatMap(URL.init(string:)) {
+                MiddleClick { browser.pickBookmark(url, inNewTab: true) }
+            } else if node.isFolder {
+                MiddleClick(command: true) { browser.openAll(node) }
+            }
+        }
+        .contextMenu { BookmarkActions(browser: browser, bookmarks: bookmarks, node: node) }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+            frames[node.id] = $0
+            Bench.barLaid(node.id, $0)
+        }
+        .modifier(BookmarkReorderDrag(horizontal: true) { point in
+            reorder(node.id, at: point, among: targets)
+        })
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+    }
+
+    private func reorder(_ moved: Bookmark.ID, at point: CGPoint, among targets: ArraySlice<Bookmark>) {
+        guard let target = targets.first(where: { $0.id != moved && frames[$0.id]?.contains(point) == true }) else { return }
+        withAnimation(Motion.quick) {
+            bookmarks.reorder(moved, onto: target.id, in: nil)
         }
     }
 
@@ -434,5 +457,29 @@ struct SideBookmarks: View {
                      letter: String((node.host ?? "•").prefix(1)).uppercased(), size: compact ? 16 : 15)
             }
         }
+    }
+}
+
+/// Keeps the item under the pointer until it lands on another bookmark.
+struct BookmarkReorderDrag: ViewModifier {
+    let horizontal: Bool
+    let drop: (CGPoint) -> Void
+    @GestureState private var travel: CGSize?
+
+    init(horizontal: Bool = false, drop: @escaping (CGPoint) -> Void) {
+        self.horizontal = horizontal
+        self.drop = drop
+    }
+
+    func body(content: Content) -> some View {
+        content
+            .opacity(travel == nil ? 1 : 0.85)
+            .offset(x: travel?.width ?? 0, y: horizontal ? 0 : (travel?.height ?? 0))
+            .zIndex(travel == nil ? 0 : 1)
+            .highPriorityGesture(
+                DragGesture(minimumDistance: 6, coordinateSpace: .global)
+                    .updating($travel) { value, travel, _ in travel = value.translation }
+                    .onEnded { drop($0.location) }
+            )
     }
 }

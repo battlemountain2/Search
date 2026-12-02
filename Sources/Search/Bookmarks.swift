@@ -58,8 +58,10 @@ final class Bookmarks {
             kept = preparedKept ?? Set(Bookmarks.urls(roots).map(\.absoluteString))
             preparedKept = nil
             sites = nil
+            changes.send()
         }
     }
+    let changes = PassthroughSubject<Void, Never>()
     // Kept for the list's own work, read by no view.
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var preparedKept: Set<String>?
@@ -244,6 +246,58 @@ final class Bookmarks {
             if !inside.isEmpty { return Array(inside.prefix(16)) }
         }
         return []
+    }
+
+    /// The folder `homeSites` currently draws from, or `nil` for top-level bookmarks.
+    var homeFolderID: Bookmark.ID? {
+        if let home = roots.first(where: { $0.isFolder && $0.title.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Home") == .orderedSame }) {
+            let list = (home.children ?? []).filter { !$0.isFolder && $0.address != nil }
+            if !list.isEmpty { return home.id }
+        }
+        if let favs = roots.first(where: { $0.isFolder && ["favorites", "favourite", "favourites"].contains($0.title.trimmingCharacters(in: .whitespaces).lowercased()) }) {
+            let list = (favs.children ?? []).filter { !$0.isFolder && $0.address != nil }
+            if !list.isEmpty { return favs.id }
+        }
+        let direct = roots.filter { !$0.isFolder && $0.address != nil }
+        if !direct.isEmpty { return nil }
+        for root in roots where root.isFolder {
+            let inside = (root.children ?? []).filter { !$0.isFolder && $0.address != nil }
+            if !inside.isEmpty { return root.id }
+        }
+        if let emptyHome = roots.first(where: { $0.isFolder && $0.title.trimmingCharacters(in: .whitespaces).caseInsensitiveCompare("Home") == .orderedSame }) {
+            return emptyHome.id
+        }
+        return nil
+    }
+
+    @discardableResult
+    func addHomeSite(_ url: URL, title: String) -> Bookmark? {
+        guard homeSites.count < 16 else { return nil }
+        if homeSites.contains(where: { $0.url == url.absoluteString }) { return nil }
+        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let label = trimmed.isEmpty ? (url.host().map(Address.withoutWWW) ?? url.absoluteString) : trimmed
+        let folderID = homeFolderID
+        if let existing = first(where: { !$0.isFolder && $0.url == url.absoluteString }) {
+            if !trimmed.isEmpty, existing.title != trimmed {
+                update(existing.id, title: trimmed, url: nil)
+            }
+            move(existing.id, into: folderID)
+            return bookmark(existing.id)
+        }
+        let made = Bookmark.site(label, url)
+        return insert(made, into: folderID)
+    }
+
+    func reorderHomeSite(_ movedID: Bookmark.ID, onto targetID: Bookmark.ID) {
+        reorder(movedID, onto: targetID, in: homeFolderID)
+    }
+
+    func reorder(_ movedID: Bookmark.ID, onto targetID: Bookmark.ID, in parentID: Bookmark.ID?) {
+        guard movedID != targetID else { return }
+        let list = siblings(of: parentID)
+        guard let from = list.firstIndex(where: { $0.id == movedID }),
+              let to = list.firstIndex(where: { $0.id == targetID }) else { return }
+        move(movedID, into: parentID, at: from < to ? to + 1 : to)
     }
 
     private func first(where test: (Bookmark) -> Bool) -> Bookmark? {

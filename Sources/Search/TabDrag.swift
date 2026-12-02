@@ -435,7 +435,10 @@ final class TabDrag: ObservableObject {
             let frame = window.convertToScreen(stage.convert(stage.bounds, to: nil))
             // The side shown keeps a little more room before it lets go.
             let shown = preview?.targetID == page.id ? preview?.side : nil
-            if let side = TabDrag.side(at: point.x, from: frame.minX, to: frame.maxX, shown: shown) {
+            let side = browser.split(for: page)?.axis == .vertical
+                ? TabDrag.side(at: -point.y, from: -frame.maxY, to: -frame.minY, shown: shown)
+                : TabDrag.side(at: point.x, from: frame.minX, to: frame.maxX, shown: shown)
+            if let side {
                 return .stage(page, onLeft: side == .left)
             }
         }

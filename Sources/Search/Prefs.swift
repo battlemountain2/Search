@@ -99,6 +99,13 @@ enum SidebarPosition: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+enum ToolbarPlacement: String, CaseIterable, Identifiable {
+    case above, integrated
+
+    var id: Self { self }
+    var title: String { self == .above ? "Above the Page" : "Integrated with Page" }
+}
+
 /// Where the tabs go when the settings have no line for it. Down the side,
 /// as Arc has them, for a Search opened for the first time (Drice, 17 Nov
 /// 2026); across the top before that. Nobody already using Search sees the
@@ -238,6 +245,12 @@ final class Preferences: ObservableObject {
     /// Shows the Zen-style compact navigation top bar above the web card.
     @Published var zenTopBar: Bool {
         didSet { store.set(zenTopBar, forKey: "zen.topbar") }
+    }
+    @Published var toolbarPlacement: ToolbarPlacement {
+        didSet { store.set(toolbarPlacement.rawValue, forKey: "zen.topbar.placement") }
+    }
+    @Published var toolbarMatchesPage: Bool {
+        didSet { store.set(toolbarMatchesPage, forKey: "zen.topbar.matchPage") }
     }
     /// Hides the Zen-style dynamic top bar when the sidebar is folded (⌘S) for full immersion.
     @Published var zenTopBarHidesWithFold: Bool {
@@ -586,6 +599,9 @@ final class Preferences: ObservableObject {
     /// is sent to the engine while it is typed.
     @Published var engineSuggests: Bool {
         didSet { store.set(engineSuggests, forKey: "search.suggest") }
+    }
+    @Published var wikipediaPreviews: Bool {
+        didSet { store.set(wikipediaPreviews, forKey: "search.wikipedia") }
     }
     /// Numbers beside tabs while Command is held. Off unless asked for.
     @Published var showsTabShortcuts: Bool {
@@ -1468,6 +1484,8 @@ final class Preferences: ObservableObject {
         sidePosition = store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init) ?? .left
         sideHides = store.bool(forKey: "sidebar.hides")
         zenTopBar = store.object(forKey: "zen.topbar") as? Bool ?? true
+        toolbarPlacement = store.string(forKey: "zen.topbar.placement").flatMap(ToolbarPlacement.init) ?? .above
+        toolbarMatchesPage = store.bool(forKey: "zen.topbar.matchPage")
         zenTopBarHidesWithFold = store.object(forKey: "zen.topbar.hidesFold") as? Bool ?? true
         screenshotsInDownloads = store.bool(forKey: Screenshots.key)
         zenDarkGlass = store.object(forKey: "zen.darkGlass") as? Bool ?? true
@@ -1543,6 +1561,7 @@ final class Preferences: ObservableObject {
         startsFresh = store.bool(forKey: Preferences.freshKey)
         confirmsQuit = store.bool(forKey: Preferences.confirmQuitKey)
         engineSuggests = store.bool(forKey: "search.suggest")
+        wikipediaPreviews = store.bool(forKey: "search.wikipedia")
         siteNotifications = store.object(forKey: "notifications.ask") as? Bool ?? true
         showsTabShortcuts = store.bool(forKey: "tabs.shortcuts")
         showsReading = store.bool(forKey: "tabs.reading")
@@ -1830,6 +1849,9 @@ final class Preferences: ObservableObject {
         take(\.sidePosition, "sidebar.position", store.string(forKey: "sidebar.position").flatMap(SidebarPosition.init),
              or: .left)
         take(\.sideHides, store.bool(forKey: "sidebar.hides"))
+        take(\.toolbarPlacement, "zen.topbar.placement",
+             store.string(forKey: "zen.topbar.placement").flatMap(ToolbarPlacement.init), or: .above)
+        take(\.toolbarMatchesPage, store.bool(forKey: "zen.topbar.matchPage"))
         take(\.slidesColumn, store.bool(forKey: Motion.slidesKey))
         take(\.roomyTabs, store.bool(forKey: "sidebar.roomy"))
         take(\.doorsUp, store.bool(forKey: "sidebar.doorsUp"))

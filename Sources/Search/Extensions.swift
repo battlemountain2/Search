@@ -1392,9 +1392,9 @@ final class Extensions: NSObject, ObservableObject {
         }
     }
 
-    func openOptions(_ id: String) {
+    func openOptions(_ id: String, in target: Browser? = nil) {
         guard let url = contexts[id]?.optionsPageURL else { return }
-        browser?.open(url, foreground: true)
+        (target ?? browser)?.open(url, foreground: true)
     }
 
     // MARK: - updates
@@ -2706,24 +2706,38 @@ struct ExtensionIcon: View {
     }
 }
 
-/// What a right-click on an extension offers, in the row and in the list.
+/// What a right-click on an extension offers in the toolbar, list, or toolbox.
 @available(macOS 15.4, *)
-private struct ExtensionActions: View {
+struct ExtensionActions: View {
     let id: String
     let name: String
     var browser: Browser? = nil
     let extensions: Extensions
+    var showsEnableSwitch = false
+    var onOpenOptions: (() -> Void)? = nil
 
     var body: some View {
-        let pinned = extensions.installed.first { $0.id == id }?.pinned ?? false
-        SwiftUI.Button(pinned ? "Unpin" : "Pin to Toolbar") { extensions.setPinned(id, !pinned) }
-        if extensions.contexts[id]?.optionsPageURL != nil {
-            SwiftUI.Button("Options…") { extensions.openOptions(id) }
+        if let item = extensions.installed.first(where: { $0.id == id }) {
+            let pinned = item.pinned ?? false
+            SwiftUI.Button(pinned ? "Unpin" : "Pin to Toolbar") { extensions.setPinned(id, !pinned) }
+            if showsEnableSwitch {
+                SwiftUI.Button(item.enabled ? "Disable Extension" : "Enable Extension") {
+                    extensions.setEnabled(id, !item.enabled)
+                }
+            }
+            if extensions.contexts[id]?.optionsPageURL != nil {
+                SwiftUI.Button("Options…") {
+                    onOpenOptions?()
+                    extensions.openOptions(id, in: browser)
+                }
+            }
+            if item.enabled {
+                SwiftUI.Button("Reload") { extensions.reload(id) }
+            }
+            sites
+            Divider()
+            SwiftUI.Button("Remove “\(name)”…") { ExtensionActions.confirmRemove(id, name: name, extensions) }
         }
-        SwiftUI.Button("Reload") { extensions.reload(id) }
-        sites
-        Divider()
-        SwiftUI.Button("Remove “\(name)”…") { ExtensionActions.confirmRemove(id, name: name, extensions) }
     }
 
     /// Where it runs, from where you are: once here, always here, and the

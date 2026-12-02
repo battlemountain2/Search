@@ -62,7 +62,7 @@ struct GlassGround: View {
 
     /// The colour at Transparency nought: as much as there can be and the
     /// window still reads as glass rather than as a painted one.
-    static let mostTint = 0.31
+    static let mostTint = 0.24
     /// Grain at one: past the gradient's faint grain, and no further than
     /// still reads as glass rather than as noise.
     static let mostGrain = 0.113

@@ -13,6 +13,7 @@ final class FieldState: ObservableObject {
     /// the arrow keys: Return takes it, and the field keeps what was typed.
     @Published var pickedByTyping = false
     @Published var siteOffer: SearchSite?
+    @Published var faviconVersion = 0
 }
 
 /// One field, in the middle, and the few places it thinks you mean. It takes
@@ -25,10 +26,12 @@ struct Omnibox: View {
     /// Raised over a page by ⌘L, rather than standing on an empty tab.
     let over: Bool
 
-    /// The field's own height — the 22 of text and 14 of air above and below it
-    /// that `field` lays out — so the list can sit below it without being
-    /// stacked with it.
-    private static let fieldHeight: CGFloat = 22 + 14 * 2
+    /// The input's height stays fixed as the panel grows around it.
+    private static let fieldHeight: CGFloat = 48
+    private static let panelTypeSize: CGFloat = 14
+    private static let sectionInset: CGFloat = 6
+    private static let rowInset: CGFloat = 12
+    @Environment(\.displayScale) private var displayScale
 
     @State private var shake: CGFloat = 0
     @State private var refused = false
@@ -61,37 +64,24 @@ struct Omnibox: View {
                 if browser.fieldShowing, !browser.offers.isEmpty || browser.siteOffer != nil || browser.switcherNote != nil {
                     list.frame(width: width)
                 }
-            } else if fitted {
-                GeometryReader { geometry in
-                    content(width: min(Metrics.fieldWidth, max(0, geometry.size.width - 28)))
-                }
-            } else if high {
-                GeometryReader { geometry in
-                    content(width: min(Metrics.fieldWidth, max(0, geometry.size.width - 28)), top: geometry.size.height * 0.24)
-                }
             } else {
-                content(width: Metrics.fieldWidth)
+                GeometryReader { geometry in
+                    let size = geometry.size
+                    let width = max(0, min(Metrics.fieldWidth, size.width - 28))
+                    let preferred = high ? size.height * 0.24 : (size.height - Self.fieldHeight) / 2 - 30
+                    let y = max(0, preferred)
+                    content(width: width, inputTop: y, spaceBelow: size.height - y - Self.fieldHeight)
+                }
             }
         }
         .allowsHitTesting(browser.fieldShowing)
     }
 
-    /// `top`: the field that far down from the top, rather than a little
-    /// above the middle.
-    private func content(width: CGFloat, top: CGFloat? = nil) -> some View {
-        ZStack(alignment: top == nil ? .center : .top) {
-            // Keep the container mounted: only the field scales, while the
-            // page's cover fades without pulling its edges into view. Not
-            // while the address line has the field (AddressLine.swift), nor
-            // over a pane while the window has it (Settings › The field in
-            // the middle of the window): the pane's, made a moment after the
-            // window's, took the keys and went, leaving them to nothing, so
-            // ⌘T's and ⌘L's field had no caret (idea 1033).
-            if browser.fieldShowing, !browser.editingInline, high || !browser.fieldOnWindow {
+    private func content(width: CGFloat, inputTop: CGFloat, spaceBelow: CGFloat) -> some View {
+        let showing = browser.fieldShowing && !browser.editingInline && (high || !browser.fieldOnWindow)
+        return ZStack {
+            if showing {
                 if over {
-                    // The page is still there, just out of the way.
-                    // Or out of sight, for whoever asked (Settings › Hide
-                    // the page behind the field).
                     Rectangle()
                         .fill(Palette.ground.opacity(browser.prefs.fieldHidesPage ? 1 : 0.74))
                         .ignoresSafeArea(.all, edges: fitted ? [] : .all)
@@ -99,125 +89,137 @@ struct Omnibox: View {
                         .transition(.opacity)
                 }
 
-                field
-                    .frame(width: width)
-                // The list hangs below the field rather than stacking with it,
-                // so a list that grows never lifts the field out from under
-                // what is being typed.
-                .overlay(alignment: .top) {
-                    // Present or gone, not always-on-and-hidden: the list keeps
-                    // the appear and disappear it had, and the overlay is what
-                    // keeps that from moving the field.
-                    if !browser.offers.isEmpty || browser.siteOffer != nil || browser.switcherNote != nil {
-                        list
-                            .frame(width: width)
-                            .offset(y: Self.fieldHeight + 8)
+                let indexed = Array(browser.offers.enumerated())
+                let local = indexed.filter { $0.element.kind.isAboveSearchField }
+                let regular = indexed.filter { !$0.element.kind.isAboveSearchField }
+                let hasRegular = !regular.isEmpty || browser.siteOffer != nil || browser.switcherNote != nil
+                SearchPanelLayout(width: width, inputTop: inputTop) {
+                    panelSurface(expanded: !local.isEmpty || hasRegular)
+                    VStack(spacing: 0) {
+                        if !local.isEmpty {
+                            resultSection(height: inputTop) { rows(local, inPanel: true) }
+                            panelDivider
+                        }
+                    }
+                    field
+                    VStack(spacing: 0) {
+                        if hasRegular {
+                            panelDivider
+                            resultSection(height: spaceBelow) { regularRows(regular, inPanel: true) }
+                        }
                     }
                 }
-                // Lifted a little above centre: dead centre reads as low,
-                // because the strip at the top isn't part of what the eye is
-                // measuring.
-                .padding(.bottom, top == nil ? 60 : 0)
-                .padding(.top, top ?? 0)
-                .transition(.scale(scale: 0.97).combined(with: .opacity))
-                // The list's arrival and its leaving are animated from here,
-                // briefly: nothing that changes the suggestions does it inside
-                // an animation of its own. Its rows follow what was typed or
-                // pasted at once — sliding into place on a spring between
-                // keystrokes, they trailed behind the field.
-                .animation(Motion.quick, value: browser.offers.isEmpty && browser.siteOffer == nil && browser.switcherNote == nil)
-                .animation(Motion.settle, value: refused)
+                .modifier(Shake(travel: shake))
+                .transition(.opacity)
+                .animation(Motion.quick, value: local.count)
+                .animation(Motion.quick, value: regular.count + (hasRegular ? 1 : 0))
+                .onAppear {
+                    shake = 0
+                    refused = false
+                }
+                .onChange(of: browser.refusals) { _, _ in
+                    shake = 0
+                    refused = true
+                    withAnimation(.easeOut(duration: 0.5)) { shake = 1 }
+                }
+                .onChange(of: browser.typed) { _, _ in
+                    withAnimation(Motion.quick) { refused = false }
+                }
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .animation(showing ? Motion.settle : Motion.quick, value: showing)
+    }
+
+    private func panelSurface(expanded: Bool) -> some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous)
+            .fill(Palette.ground)
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(refused ? Color.red.opacity(0.35) : Palette.hairline, lineWidth: 1)
+            }
+            .background {
+                if !expanded { UnlessThemed(over: over) { Breath() } }
+            }
+            .shadow(color: .black.opacity(0.09), radius: 16, y: 5)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+
+    private var panelDivider: some View {
+        Rectangle().fill(Palette.hairline.opacity(0.72))
+            .frame(height: 1 / max(displayScale, 1))
+            .padding(.horizontal, Self.sectionInset + Self.rowInset)
+            .accessibilityHidden(true)
+    }
+
+    private func resultSection<Content: View>(height: CGFloat, @ViewBuilder content: () -> Content) -> some View {
+        let section = VStack(spacing: 0, content: content).padding(Self.sectionInset)
+        return ViewThatFits(in: .vertical) {
+            section.fixedSize(horizontal: false, vertical: true)
+            ScrollView { section }
+        }
+        .frame(maxHeight: max(0, height - 9))
     }
 
     private var field: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 10) {
+            Image(systemName: "magnifyingglass")
+                .font(.system(size: 11, weight: .medium))
+                .foregroundStyle(Palette.muted)
+                .frame(width: 14, height: 14)
+                .accessibilityHidden(true)
             if let site = browser.siteChip {
-                SiteChip(site: site)
+                SiteChip(site: site, faviconVersion: typing.faviconVersion)
                     .transition(.scale(scale: 0.9, anchor: .leading).combined(with: .opacity))
             }
-            AddressField(browser: browser, tab: tab)
+            AddressField(browser: browser, tab: tab, size: Self.panelTypeSize)
         }
             .animation(Motion.quick, value: browser.siteChip)
-            .frame(height: 22)
-            .padding(.horizontal, 22)
-            .padding(.vertical, 14)
-            .background {
-                ZStack {
-                    // A slow, almost invisible breath under the field. It is
-                    // the only thing on an empty tab, and a thing that never
-                    // moves at all reads as a picture of an app rather than
-                    // an app. Not over a theme (Settings › Themes): the wall
-                    // moves the eye already, and the ink's haze lay over a
-                    // picture as a white or dark smudge (idea 952).
-                    UnlessThemed(over: over) { Breath() }
-
-                    RoundedRectangle(cornerRadius: 14, style: .continuous)
-                        .fill(Palette.ground)
-                }
-            }
-            .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(
-                        refused ? Color.red.opacity(0.35) : Palette.hairline,
-                        lineWidth: 1
-                    )
-                    .allowsHitTesting(false)
-            )
-            .shadow(color: .black.opacity(0.06), radius: 24, y: 8)
-            .modifier(Shake(travel: shake))
-            .onAppear {
-                shake = 0
-                refused = false
-            }
-            .onChange(of: browser.refusals) { _, _ in
-                shake = 0
-                refused = true
-                withAnimation(.easeOut(duration: 0.5)) { shake = 1 }
-            }
-            .onChange(of: browser.typed) { _, _ in
-                withAnimation(Motion.quick) { refused = false }
-            }
+            .frame(height: Self.fieldHeight)
+            .padding(.horizontal, Self.sectionInset + Self.rowInset)
     }
 
-    /// What it thinks you mean. Places you have been come with their titles;
-    /// the handful of well-known addresses it starts life knowing come without
-    /// the weight of one.
-    ///
-    /// It lives below the field, in an overlay, so arriving or leaving never
-    /// moves the field — and the transition that carried it in and out before
-    /// is kept, only anchored to its own top edge.
-    private var list: some View {
-        VStack(spacing: 0) {
-            if let site = browser.siteOffer {
-                SiteOfferRow(site: site)
-                    .contentShape(Rectangle())
-                    .onTapGesture { _ = browser.lockSiteOffer() }
-            }
-            ForEach(Array(browser.offers.enumerated()), id: \.element.id) { index, offer in
-                Row(offer: offer, picked: browser.picked == index)
-                    .contentShape(Rectangle())
-                    .onTapGesture { browser.take(offer) }
-            }
-            if let note = browser.switcherNote {
-                Text(note)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.muted)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 9)
-            }
+    private typealias IndexedOffer = (offset: Int, element: Suggestion)
+
+    private func rows(_ offers: [IndexedOffer], inPanel: Bool) -> some View {
+        ForEach(offers, id: \.element.id) { index, offer in
+            Row(offer: offer, picked: browser.picked == index, inPanel: inPanel, faviconVersion: typing.faviconVersion)
+                .contentShape(Rectangle())
+                .onTapGesture { browser.take(offer) }
         }
-        .padding(6)
-        .background(Palette.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Palette.hairline, lineWidth: 1)
-        )
-        .shadow(color: .black.opacity(0.07), radius: 20, y: 6)
-        .transition(.scale(scale: 0.98, anchor: .top).combined(with: .opacity))
+    }
+
+    @ViewBuilder
+    private func regularRows(_ offers: [IndexedOffer], inPanel: Bool = false) -> some View {
+        if let site = browser.siteOffer {
+            SiteOfferRow(site: site, faviconVersion: typing.faviconVersion)
+                .contentShape(Rectangle())
+                .onTapGesture { _ = browser.lockSiteOffer() }
+        }
+        rows(offers, inPanel: inPanel)
+        if let note = browser.switcherNote {
+            Text(note)
+                .font(.system(size: 13))
+                .foregroundStyle(Palette.muted)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+        }
+    }
+
+    /// The toolbar already supplies the input. Its list opens below the bar.
+    private var list: some View {
+        VStack(spacing: 0) { regularRows(Array(browser.offers.enumerated())) }
+            .padding(6)
+            .background(Palette.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay {
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Palette.hairline, lineWidth: 1)
+                    .allowsHitTesting(false)
+            }
+            .shadow(color: .black.opacity(0.07), radius: 20, y: 6)
+            .transition(.opacity)
     }
 
     /// One row of a list of places, here and under the field in the tab.
@@ -226,55 +228,23 @@ struct Omnibox: View {
         /// Where the arrow keys have walked to. The pointer gets its own,
         /// quieter mark, and changes nothing but the look of the row.
         let picked: Bool
+        var inPanel = false
+        var faviconVersion = 0
 
         @State private var hovering = false
+        @State private var showsImageCredits = false
 
         var body: some View {
             HStack(spacing: 10) {
-                // Every row has the same column before its words, so the
-                // words line up whatever stands in it.
-                Group {
-                    switch offer.kind {
-                    case .search, .suggested:
-                        // The icon of where the words go, when this Mac already
-                        // has it: what you typed and what the engine suggests
-                        // are both searches sent there, and wear the same mark.
-                        // Nothing is fetched for one that isn't known; the
-                        // glass is what every search row wears until then.
-                        if let icon = Favicons.shared.cached(for: offer.url) {
-                            Mark(icon: icon, letter: "", size: 14)
-                        } else {
-                            symbol("magnifyingglass")
-                        }
-                    case .command(let command):
-                        symbol(command.symbolName)
-                    case .searched:
-                        // Words you searched this site for before: yours, not
-                        // the site's, so a mark of their own.
-                        symbol("clock.arrow.circlepath")
-                    default:
-                        // A place — open, kept or visited — wears its site's
-                        // icon, as it does in History and the bookmarks bar:
-                        // from what this Mac already keeps, nothing fetched
-                        // while typing, and the site's letter until a visit
-                        // brings one.
-                        Mark(icon: Favicons.shared.cached(for: offer.url), letter: letter, size: 14)
+                leadingIcon
+                if offer.kind == .wikipedia || offer.answerMeta?.multiline == true {
+                    VStack(alignment: .leading, spacing: 2) {
+                        titleText
+                        if let detail { detailText(detail, lines: 2) }
                     }
-                }
-                .frame(width: 14, height: 14)
-                // The row reads as 1.0.4's did, without the www; the key
-                // itself keeps it, for completing and going there.
-                Text(offer.kind == .suggested || offer.kind == .searched ? offer.key : Address.withoutWWW(offer.key))
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-
-                if !offer.title.isEmpty {
-                    Text(offer.title)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                } else {
+                    titleText
+                    if let detail { detailText(detail) }
                 }
                 Spacer(minLength: 0)
                 // A command's key, as Arc's Command Bar shows it.
@@ -283,19 +253,18 @@ struct Omnibox: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.muted)
                 }
-                if offer.kind == .bookmark {
-                    // Kept by you, not only visited: the bookmark's mark,
-                    // at the end now that the site's icon leads the row.
-                    symbol("bookmark")
-                } else if offer.kind == .elsewhere {
-                    // Open on another device: iCloud Tabs' mark.
-                    symbol("laptopcomputer.and.iphone")
-                } else if offer.pinned {
-                    symbol("pin")
+                if let source {
+                    Text(source)
+                        .font(.system(size: 11, weight: inPanel ? .regular : .medium))
+                        .foregroundStyle(Palette.muted)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                        .frame(maxWidth: 156, alignment: .trailing)
+                        .layoutPriority(1)
                 }
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
+            .padding(.horizontal, Omnibox.rowInset)
+            .padding(.vertical, offer.kind == .wikipedia ? 10 : (inPanel ? 8 : 9))
             .background {
                 if picked {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -307,6 +276,133 @@ struct Omnibox: View {
             }
             .onHover { hovering = $0 }
             .animation(Motion.quick, value: hovering)
+        }
+
+        @ViewBuilder
+        private var leadingIcon: some View {
+            if offer.kind == .wikipedia {
+                if let credit = offer.previewImage, let image = NSImage(data: credit.bytes) {
+                    let alignment: Alignment = image.size.height > image.size.width * 1.1 ? .top : .center
+                    Button {
+                        showsImageCredits.toggle()
+                    } label: {
+                        Image(nsImage: image)
+                            .resizable()
+                            .scaledToFill()
+                            .frame(width: 38, height: 38, alignment: alignment)
+                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                    .strokeBorder(Palette.hairline, lineWidth: 1)
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .help("Image credits")
+                    .accessibilityLabel("Image credits")
+                    .popover(isPresented: $showsImageCredits, arrowEdge: .bottom) {
+                        VStack(alignment: .leading, spacing: 6) {
+                            if !credit.artist.isEmpty {
+                                Text(credit.artist).font(.callout)
+                            }
+                            if let url = credit.licenseURL {
+                                Link(credit.license, destination: url)
+                            } else {
+                                Text(credit.license).font(.callout)
+                            }
+                            Link("Wikimedia Commons", destination: credit.source)
+                        }
+                        .padding(12)
+                    }
+                } else {
+                    symbol("book.closed")
+                        .frame(width: 38, height: 38)
+                        .background(Palette.wash, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+            } else {
+                regularIcon.frame(width: 14, height: 14)
+            }
+        }
+
+        @ViewBuilder
+        private var regularIcon: some View {
+            let _ = faviconVersion
+            switch offer.kind {
+            case .search, .suggested:
+                if let icon = Favicons.shared.cached(for: offer.url) {
+                    Mark(icon: icon, letter: "", size: 14)
+                } else {
+                    symbol("magnifyingglass")
+                }
+            case .answer:
+                if let swatch = offer.answerMeta?.swatch {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous)
+                        .fill(Color(red: swatch.red, green: swatch.green, blue: swatch.blue))
+                        .frame(width: 14, height: 14)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 4, style: .continuous)
+                                .strokeBorder(Palette.hairline, lineWidth: 1)
+                        )
+                } else {
+                    symbol(offer.answerMeta?.symbolName ?? "equal.square")
+                }
+            case .command(let command):
+                symbol(command.symbolName)
+            case .searched:
+                symbol("clock.arrow.circlepath")
+            default:
+                Mark(icon: Favicons.shared.cached(for: offer.url), letter: letter, size: 14)
+            }
+        }
+
+        private var titleText: some View {
+            Text(rowTitle)
+                .font(.system(
+                    size: inPanel ? Omnibox.panelTypeSize : 13,
+                    weight: (offer.kind == .wikipedia || offer.kind == .answer) ? .medium : .regular
+                ))
+                .foregroundStyle(Palette.ink)
+                .lineLimit(1)
+        }
+
+        private func detailText(_ detail: String, lines: Int = 1) -> some View {
+            Text(detail)
+                .font(.system(size: inPanel ? 11.5 : 12))
+                .foregroundStyle(Palette.muted)
+                .lineLimit(lines)
+        }
+
+        private var rowTitle: String {
+            switch offer.kind {
+            case .suggested, .searched, .wikipedia, .answer: return offer.key
+            default: return Address.withoutWWW(offer.key)
+            }
+        }
+
+        private var detail: String? {
+            if inPanel, offer.kind == .open {
+                return offer.url.host().map(Address.withoutWWW)
+            }
+            guard !offer.title.isEmpty, offer.kind != .suggested,
+                  offer.kind != .search || offer.title.hasPrefix("Search in ") else { return nil }
+            return offer.title
+        }
+
+        private var source: String? {
+            switch offer.kind {
+            case .open: return offer.switchesToTab ? "Switch to Tab" : (offer.pinned ? "Pinned Tab" : "Open Tab")
+            case .visited, .searched: return "History"
+            case .bookmark: return "Bookmark"
+            case .elsewhere: return "iCloud Tabs"
+            case .wikipedia: return "Wikipedia"
+            case .answer:
+                if hovering || picked { return "Copy" }
+                return offer.answerMeta?.sourceLabel ?? "Answer"
+            case .search, .suggested:
+                let provider = offer.title.isEmpty || offer.title.hasPrefix("Search in ") ? nil : offer.title
+                guard let provider else { return "Web Search" }
+                return provider.hasSuffix(" Search") ? provider : "\(provider) Search"
+            case .known, .command: return nil
+            }
         }
 
         private func symbol(_ name: String) -> some View {
@@ -324,10 +420,37 @@ struct Omnibox: View {
     }
 }
 
+/// Keeps the input anchored as results grow on each side. The first subview
+/// draws the shared surface behind the three sections.
+private struct SearchPanelLayout: Layout {
+    let width: CGFloat
+    let inputTop: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let section = ProposedViewSize(width: width, height: nil)
+        let above = subviews[1].sizeThatFits(section).height
+        let input = subviews[2].sizeThatFits(section).height
+        let below = subviews[3].sizeThatFits(section).height
+        let start = bounds.minY + inputTop - above
+        let center = bounds.midX
+        subviews[0].place(at: CGPoint(x: center, y: start), anchor: .top,
+                          proposal: ProposedViewSize(width: width, height: above + input + below))
+        subviews[1].place(at: CGPoint(x: center, y: start), anchor: .top, proposal: section)
+        subviews[2].place(at: CGPoint(x: center, y: start + above), anchor: .top, proposal: section)
+        subviews[3].place(at: CGPoint(x: center, y: start + above + input), anchor: .top, proposal: section)
+    }
+}
+
 /// A site's icon when this Mac has it, or a glass.
 private struct SiteIcon: View {
     let site: SearchSite
+    var faviconVersion = 0
     var body: some View {
+        let _ = faviconVersion
         let host = site.host.split(separator: "/").first.map(String.init) ?? site.host
         // By where its search goes first, as the rows below it are, so the
         // chip and its rows wear one mark: Wikipedia's icon is kept under
@@ -352,9 +475,10 @@ private struct SiteIcon: View {
 /// before what is typed.
 private struct SiteChip: View {
     let site: SearchSite
+    var faviconVersion = 0
     var body: some View {
         HStack(spacing: 6) {
-            SiteIcon(site: site)
+            SiteIcon(site: site, faviconVersion: faviconVersion)
             Text(site.name)
                 .font(.system(size: 13, weight: .medium))
                 .foregroundStyle(Palette.ink)
@@ -372,10 +496,11 @@ private struct SiteChip: View {
 /// "Search Reddit", first in the list, with the key that takes it.
 private struct SiteOfferRow: View {
     let site: SearchSite
+    var faviconVersion = 0
     @State private var hovering = false
     var body: some View {
         HStack(spacing: 10) {
-            SiteIcon(site: site)
+            SiteIcon(site: site, faviconVersion: faviconVersion)
             Text("Search \(site.name)")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.ink)

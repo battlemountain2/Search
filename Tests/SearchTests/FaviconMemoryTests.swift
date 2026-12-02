@@ -82,4 +82,50 @@ final class FaviconMemoryTests: XCTestCase {
         icons.forgetShy()
         XCTAssertNil(icons.cached(for: page, shy: true))
     }
+
+    func testDeclaredIconsParsesHeadAndSkipsMaskIcons() throws {
+        let html = """
+        <!doctype html><html><head>
+        <link rel="canonical" href="https://example.com/">
+        <link rel="mask-icon" href="/safari-pinned.svg" color="#000000">
+        <link rel="icon" href="/assets/icon-48.png?v=1&amp;s=48" sizes="48x48" type="image/png">
+        <link href='/apple-touch.png' rel='apple-touch-icon'>
+        </head><body>
+        <link rel="icon" href="/body-ignored.png">
+        </body></html>
+        """
+        let declared = Favicons.declaredIcons(inHTML: html)
+        XCTAssertEqual(declared.count, 2)
+        XCTAssertEqual(declared[0]["href"], "/assets/icon-48.png?v=1&s=48")
+        XCTAssertEqual(declared[0]["sizes"], "48x48")
+        XCTAssertEqual(declared[1]["href"], "/apple-touch.png")
+        XCTAssertEqual(declared[1]["rel"], "apple-touch-icon")
+    }
+
+    func testFetchSiteNowFetchesDeclaredSiteIconWithoutOpeningTab() async throws {
+        _ = NSApplication.shared
+        let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 32, pixelsHigh: 32,
+                                                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
+                                                 isPlanar: false, colorSpaceName: .deviceRGB,
+                                                 bytesPerRow: 0, bitsPerPixel: 0))
+        let png = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
+        let html = "<!doctype html><html><head><link rel=\"icon\" sizes=\"32x32\" href=\"/site.png\"></head><body></body></html>"
+        let server = try LocalPageServer([
+            "/": .init(type: "text/html", body: html),
+            "/site.png": .init(type: "image/png", bodyData: png),
+        ])
+        defer { server.stop() }
+
+        let icons = Favicons()
+        var arrivedSites: [String] = []
+        icons.arrived = { arrivedSites.append($0) }
+        let queryURL = server.url("/watch?v=secret")
+        XCTAssertEqual(Favicons.siteRoot(for: queryURL), server.url("/"))
+        XCTAssertNil(icons.cached(for: queryURL))
+
+        await icons.fetchSiteNow(for: queryURL)
+
+        XCTAssertNotNil(icons.cached(for: queryURL))
+        XCTAssertEqual(arrivedSites.count, 1)
+    }
 }

@@ -38,11 +38,19 @@ struct ZenTopBar: View {
         .frame(height: ZenTopBar.height)
         .background(WindowDragBar())
         .background {
-            if ground == .own, !browser.glassy {
+            if ground != .card {
                 ZStack(alignment: .bottom) {
-                    Palette.ground
-                    SpaceWash(look: browser.wash)
-                    Rectangle().fill(Palette.hairline).frame(height: 1)
+                    if !browser.glassy, ground != .frame {
+                        Palette.ground
+                        if !prefs.toolbarMatchesPage { SpaceWash(look: browser.wash) }
+                    }
+                    if prefs.toolbarMatchesPage {
+                        ToolbarTint(tab: browser.active, wash: ground == .frame || browser.glassy ? nil : browser.wash)
+                            .clipShape(.rect(cornerRadius: ground == .frame ? 8 : 0))
+                    }
+                    if ground == .own, !browser.glassy {
+                        Rectangle().fill(Palette.hairline).frame(height: 1)
+                    }
                 }
             }
         }
@@ -441,63 +449,8 @@ struct UrlToolboxView: View {
             .padding(.top, 6)
             .padding(.bottom, 6)
 
-            // 2. Extensions Strip
             if #available(macOS 15.4, *) {
-                let extensions = Extensions.shared
-                if !extensions.installed.isEmpty {
-                    PopoverSeparator()
-
-                    PopoverSectionHeader(title: "Extensions")
-
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 6) {
-                            ForEach(extensions.buttons) { button in
-                                Button {
-                                    Haptics.tap()
-                                    extensions.press(button.id, in: browser)
-                                    onDismiss()
-                                } label: {
-                                    VStack(spacing: 3) {
-                                        ExtensionIcon(button: button, size: 16)
-                                            .frame(width: 30, height: 30)
-                                            .background(Palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                        Text(button.name)
-                                            .font(.system(size: 10))
-                                            .foregroundStyle(Color(nsColor: .labelColor))
-                                            .lineLimit(1)
-                                            .frame(width: 46)
-                                    }
-                                }
-                                .buttonStyle(.plain)
-                                .focusable(false)
-                                .focusEffectDisabled()
-                            }
-
-                            Button {
-                                Haptics.tap()
-                                browser.lead(to: InternalPage(.settings, "extensions"))
-                                onDismiss()
-                            } label: {
-                                VStack(spacing: 3) {
-                                    Image(systemName: "plus")
-                                        .font(.system(size: 11, weight: .semibold))
-                                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                                        .frame(width: 30, height: 30)
-                                        .background(Palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-                                    Text("Manage")
-                                        .font(.system(size: 10))
-                                        .foregroundStyle(Color(nsColor: .secondaryLabelColor))
-                                        .frame(width: 46)
-                                }
-                            }
-                            .buttonStyle(.plain)
-                            .focusable(false)
-                            .focusEffectDisabled()
-                        }
-                        .padding(.horizontal, MenuMetrics.text)
-                    }
-                    .padding(.vertical, 4)
-                }
+                ToolboxExtensions(browser: browser, extensions: .shared, onDismiss: onDismiss)
             }
 
             PopoverSeparator()
@@ -514,13 +467,13 @@ struct UrlToolboxView: View {
                 onDismiss()
             }
 
-            PopoverMenuRow(
-                title: browser.prefs.splitView ? "Close Split View" : "Split View",
-                trailing: browser.prefs.splitView ? "On" : nil
-            ) {
-                Haptics.click()
-                browser.splitKey()
-                onDismiss()
+            if browser.prefs.splitView, !tab.bench {
+                let closingSplit = browser.activeSplit != nil && browser.pickedSplit == nil
+                PopoverMenuRow(title: closingSplit ? "Close Split View" : "Split Current Page") {
+                    Haptics.click()
+                    browser.splitKey()
+                    onDismiss()
+                }
             }
 
             let isInstalled = PWAInstaller.isInstalled(for: tab)
@@ -574,6 +527,89 @@ struct UrlToolboxView: View {
         .padding(.vertical, MenuMetrics.pad)
         .frame(width: 268)
         .popoverGround()
+    }
+}
+
+@available(macOS 15.4, *)
+private struct ToolboxExtensions: View {
+    let browser: Browser
+    @ObservedObject var extensions: Extensions
+    let onDismiss: () -> Void
+
+    var body: some View {
+        if !extensions.installed.isEmpty {
+            PopoverSeparator()
+            PopoverSectionHeader(title: "Extensions")
+
+            let actions = Dictionary(uniqueKeysWithValues: extensions.buttons.map { ($0.id, $0) })
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(extensions.installed) { item in
+                        tile(for: item, action: actions[item.id])
+                    }
+                    Button {
+                        Haptics.tap()
+                        browser.lead(to: InternalPage(.settings, "extensions"))
+                        onDismiss()
+                    } label: {
+                        itemLabel("Manage", muted: true) {
+                            Image(systemName: "plus")
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(Color(nsColor: .secondaryLabelColor))
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .focusEffectDisabled()
+                }
+                .padding(.horizontal, MenuMetrics.text)
+            }
+            .padding(.vertical, 4)
+        }
+    }
+
+    private func tile(for item: Installed, action: Extensions.Button?) -> some View {
+        let icon = action ?? Extensions.Button(
+            id: item.id, name: item.name, label: item.name,
+            icon: extensions.contexts[item.id]?.webExtension.icon(for: CGSize(width: 16, height: 16)),
+            badge: "", enabled: item.enabled, pinned: item.pinned ?? false
+        )
+        let label = itemLabel(item.name, muted: !item.enabled) {
+            ExtensionIcon(button: icon, size: 16)
+        }
+        return Group {
+            if item.enabled, action != nil {
+                Button {
+                    Haptics.tap()
+                    extensions.press(item.id, in: browser)
+                    onDismiss()
+                } label: { label }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .focusEffectDisabled()
+            } else {
+                label
+            }
+        }
+        .contentShape(Rectangle())
+        .help(item.enabled ? icon.label : "\(item.name) (Disabled)")
+        .contextMenu {
+            ExtensionActions(id: item.id, name: item.name, browser: browser, extensions: extensions,
+                             showsEnableSwitch: true, onOpenOptions: onDismiss)
+        }
+    }
+
+    private func itemLabel<Icon: View>(_ title: String, muted: Bool, @ViewBuilder icon: () -> Icon) -> some View {
+        VStack(spacing: 3) {
+            icon()
+                .frame(width: 30, height: 30)
+                .background(Palette.ink.opacity(0.05), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text(title)
+                .font(.system(size: 10))
+                .foregroundStyle(Color(nsColor: muted ? .secondaryLabelColor : .labelColor))
+                .lineLimit(1)
+                .frame(width: 46)
+        }
     }
 }
 
@@ -984,6 +1020,37 @@ struct SiteSecurityPopoverView: View {
         guard let trust = tab.built?.serverTrust else { return }
         DispatchQueue.global(qos: .userInitiated).async {
             _ = SecTrustEvaluateWithError(trust, nil)
+        }
+    }
+}
+
+/// Match the declared WebKit theme with a restrained wash so button contrast
+/// continues to follow the window's appearance.
+struct ToolbarTint: View {
+    let tab: Tab?
+    let wash: SpaceLook?
+
+    var body: some View {
+        Group {
+            if let tab, !tab.shy, !tab.burner {
+                PageTint(tab: tab, wash: wash)
+            } else {
+                SpaceWash(look: wash)
+            }
+        }
+        .allowsHitTesting(false)
+    }
+
+    private struct PageTint: View {
+        @ObservedObject var tab: Tab
+        let wash: SpaceLook?
+
+        var body: some View {
+            if !tab.isBlank, !tab.loading, let color = tab.toolbarThemeColor {
+                Color(nsColor: color).opacity(0.24)
+            } else {
+                SpaceWash(look: wash)
+            }
         }
     }
 }

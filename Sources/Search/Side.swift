@@ -36,6 +36,8 @@ struct SideBar: View {
     @StateObject private var lens = LensMotion()
 
     @State private var landing = false
+    @State private var mediaRowsHeight: CGFloat = 0
+    @State private var previewedPlayer: Tab.ID?
     /// The width the column had when the edge was picked up.
     @State private var grabbed: CGFloat?
     /// The width while the edge is held. The setting is written once, when
@@ -321,7 +323,7 @@ struct SideBar: View {
             .animation(doorsFoot ? SideBar.footIn : SideBar.doorsOut) {
                 $0.modifier(EndInset(bottom: footHeight))
             }
-            .padding(.bottom, (browser.player == nil ? 0 : rowHeight + SideBar.playerGap)
+            .padding(.bottom, mediaRowsHeight
                      + (agentHere && !icons ? agentCard + SideBar.playerGap : 0)
                      + (updateHere ? rowHeight + SideBar.playerGap : 0))
 
@@ -335,12 +337,15 @@ struct SideBar: View {
                         .padding(.bottom, SideBar.playerGap)
                         .transition(.opacity)
                 }
-                if let tab = browser.player {
-                    PlayerRow(browser: browser, prefs: prefs, tab: tab)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, SideBar.playerGap)
-                        .transition(.opacity)
+                VStack(spacing: 0) {
+                    ForEach([browser.player, browser.pausedPlayer].compactMap { $0 }, id: \.id) { tab in
+                        PlayerRow(browser: browser, prefs: prefs, tab: tab,
+                                  width: max(0, width - 20), previewedPlayer: $previewedPlayer)
+                            .padding(.bottom, SideBar.playerGap)
+                    }
                 }
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mediaRowsHeight = $0 }
                 // A newer Search waiting: "Update ready" and Restart, just
                 // above the doors (UpdateNotice).
                 if updateHere {
@@ -450,6 +455,7 @@ struct SideBar: View {
         }
         .animation(Motion.quick, value: landing)
         .animation(Motion.quick, value: browser.player?.id)
+        .animation(Motion.quick, value: browser.pausedPlayer?.id)
         .animation(Motion.glide, value: browser.activeID)
         .animation(Motion.glide, value: browser.editingTab)
         .animation(Motion.settle, value: browser.tabs.map(\.id))

@@ -8,54 +8,74 @@ struct TabHovercard: View {
     @ObservedObject var browser: Browser
     @ObservedObject var tab: Tab
     @Binding var isHoveringCard: Bool
+    var inlineWidth: CGFloat?
     let onDismiss: () -> Void
 
     @State private var previewImage: NSImage?
     @State private var copied = false
     @State private var loadingPreview = true
+    @State private var hasVideo = false
+
+    private var forPlayer: Bool { inlineWidth != nil }
+    private var thumbnailWidth: CGFloat { max(0, (inlineWidth ?? 295) - 20) }
+    private var thumbnailHeight: CGFloat { min(154, thumbnailWidth * 9 / 16) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
-            // 1. Visual Thumbnail Preview
-            previewSection
-
-            // 2. Metadata: Domain & Memory Badge
-            metadataSection
-
-            // 3. Integrated Media Bar (if tab.hasMedia or tab.isPlayingAudio)
-            if tab.hasMedia || tab.isPlayingAudio || tab.stilled {
-                mediaBarSection
-            }
-
-            // 4. Quick Action Pill Buttons (bottom row)
-            quickActionsSection
-        }
-        .padding(10)
-        .frame(width: 295)
-        .background(
-            ZStack {
-                VisualEffectView(material: .popover, blendingMode: .withinWindow)
-                Palette.ground.opacity(0.85)
-            }
-        )
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .stroke(Palette.hairline.opacity(0.8), lineWidth: 0.8)
-        )
-        .onHover { over in
-            isHoveringCard = over
-            if !over {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
-                    if !isHoveringCard {
-                        onDismiss()
+        if forPlayer {
+            contents
+                .onAppear(perform: preparePlayerPreview)
+        } else {
+            contents
+                .background {
+                    ZStack {
+                        VisualEffectView(material: .popover, blendingMode: .withinWindow)
+                        Palette.ground.opacity(0.85)
                     }
                 }
+                .clipShape(.rect(cornerRadius: 12))
+                .overlay {
+                    RoundedRectangle(cornerRadius: 12)
+                        .strokeBorder(Palette.hairline.opacity(0.8), lineWidth: 0.8)
+                }
+                .onHover { over in
+                    isHoveringCard = over
+                    if !over {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) {
+                            if !isHoveringCard { onDismiss() }
+                        }
+                    }
+                }
+                .onAppear(perform: fetchPreview)
+        }
+    }
+
+    private var contents: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            if !forPlayer || hasVideo { previewSection }
+            if forPlayer {
+                HStack(alignment: .top, spacing: 6) {
+                    Text(tab.label)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(Palette.ink)
+                        .lineLimit(2)
+                    Spacer(minLength: 0)
+                    MediaControlButton("Hide Media Preview", action: onDismiss) {
+                        Image(systemName: "xmark")
+                            .font(.system(size: 9, weight: .medium))
+                            .frame(width: 18, height: 18)
+                            .foregroundStyle(Palette.muted)
+                    }
+                }
+            } else {
+                metadataSection
             }
+            if forPlayer || tab.hasMedia || tab.isPlayingAudio {
+                mediaBarSection
+            }
+            if !forPlayer { quickActionsSection }
         }
-        .onAppear {
-            fetchPreview()
-        }
+        .padding(10)
+        .frame(width: inlineWidth ?? 295)
     }
 
     // MARK: - 1. Thumbnail Preview
@@ -70,7 +90,7 @@ struct TabHovercard: View {
                 Image(nsImage: image)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
-                    .frame(width: 275, height: 154)
+                    .frame(width: thumbnailWidth, height: thumbnailHeight)
                     .clipped()
             } else if loadingPreview {
                 ProgressView()
@@ -86,7 +106,7 @@ struct TabHovercard: View {
                 .padding(12)
             }
         }
-        .frame(width: 275, height: 154)
+        .frame(width: thumbnailWidth, height: thumbnailHeight)
         .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
         .overlay(
             RoundedRectangle(cornerRadius: 8, style: .continuous)
@@ -94,8 +114,19 @@ struct TabHovercard: View {
         )
     }
 
+    private func preparePlayerPreview() {
+        guard let web = tab.built, !tab.asleep else { return }
+        web.evaluateInSearch(Player.readyVideo) { answer in
+            MainActor.assumeIsolated {
+                guard answer as? Bool == true, tab.built === web else { return }
+                hasVideo = true
+                fetchPreview()
+            }
+        }
+    }
+
     private func fetchPreview() {
-        tab.preview(width: 275) { image in
+        tab.preview(width: thumbnailWidth) { image in
             self.previewImage = image
             self.loadingPreview = false
         }
@@ -162,7 +193,7 @@ struct TabHovercard: View {
     private var mediaBarSection: some View {
         HStack(spacing: 8) {
             // Play / Pause Toggle
-            Button(action: {
+            MediaControlButton(tab.stilled ? "Resume playback" : "Pause playback", allowsFocus: forPlayer, action: {
                 Haptics.tap()
                 tab.togglePlayback()
             }) {
@@ -172,13 +203,9 @@ struct TabHovercard: View {
                     .frame(width: 22, height: 22)
                     .background(Palette.ink.opacity(0.08), in: Circle())
             }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .focusEffectDisabled()
-            .help(tab.stilled ? "Play" : "Pause")
 
             // Mute / Unmute Toggle
-            Button(action: {
+            MediaControlButton(tab.muted ? "Unmute" : "Mute", allowsFocus: forPlayer, action: {
                 Haptics.tap()
                 tab.toggleMute()
             }) {
@@ -188,18 +215,32 @@ struct TabHovercard: View {
                     .frame(width: 22, height: 22)
                     .background(Palette.ink.opacity(0.08), in: Circle())
             }
-            .buttonStyle(.plain)
-            .focusable(false)
-            .focusEffectDisabled()
-            .help(tab.muted ? "Unmute" : "Mute")
 
-            // Clean Status or Track Title (deduplicates against page title)
-            mediaLabel
+            if forPlayer {
+                Text(tab.stilled ? "Paused" : (tab.muted ? "Muted" : "Playing"))
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+            } else {
+                mediaLabel
+            }
 
             Spacer(minLength: 0)
 
-            if tab.noisy {
+            if tab.noisy && !tab.stilled && !tab.muted {
                 EqualizerView(isPlaying: true, tint: Palette.safe)
+            }
+            if forPlayer && hasVideo {
+                let title = browser.prefs.floatStyle == .search ? "Open Search’s Video Window" : "Picture in Picture"
+                MediaControlButton(title, action: {
+                    browser.floatPlayerVideo(for: tab)
+                    onDismiss()
+                }) {
+                    Image(systemName: "pip")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 24, height: 22)
+                        .background(Palette.ink.opacity(0.08), in: Capsule())
+                }
             }
         }
         .padding(.horizontal, 8)

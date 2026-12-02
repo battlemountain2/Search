@@ -204,6 +204,13 @@ enum SettingsIndex {
         .init(id: "sidebar.topbar", group: "window", icon: "menubar.rectangle",
               title: "Top Navigation Bar (Dynamic Mode)", detail: "Show a compact navigation bar with back/forward controls and address capsule above the page",
               keys: ["zen.topbar"], words: ["address bar", "url", "navigation", "toolbar", "zen", "top bar", "dynamic"], parent: "tabs.layout"),
+        .init(id: "sidebar.topbarPlacement", group: "window", icon: "rectangle.topthird.inset.filled",
+              title: "Toolbar placement", detail: "Give the toolbar its own row or join it to the page",
+              keys: ["zen.topbar.placement"], words: ["integrated with page", "above the page", "dynamic"], parent: "sidebar.topbar"),
+        .init(id: "sidebar.topbarMatchesPage", group: "window", icon: "paintpalette",
+              title: "Match Page Color", detail: "Tint the toolbar with the page’s theme color when available",
+              more: "Works in either placement. The toolbar uses the Space color when a page has no theme color.",
+              keys: ["zen.topbar.matchPage"], words: ["toolbar", "theme", "tint", "colour"], parent: "sidebar.topbar"),
         .init(id: "sidebar.topbarHides", group: "window", icon: "menubar.arrow.up.rectangle",
               title: "Hide top toolbar when sidebar is folded", detail: "Pressing ⌘S hides both the sidebar and top toolbar for full canvas immersion",
               keys: ["zen.topbar.hidesFold"], words: ["full immersion", "hide toolbar", "zen", "dynamic"], parent: "sidebar.topbar"),
@@ -445,6 +452,10 @@ enum SettingsIndex {
               title: "Suggestions from your search engine", detail: "What you type is sent to your engine as you type",
               more: "Its suggestions show under the address field. A custom engine can be given one under Search with. Never from a private tab, and never an address.",
               keys: ["search.suggest"], words: ["autocomplete", "suggest"]),
+        .init(id: "search.wikipedia", group: "search", icon: "book.closed",
+              title: "Rich search previews", detail: "Use Wikipedia to preview a clearly matched topic as you type",
+              more: "An eligible search is sent to English Wikipedia. Matching topics can show an image from Wikimedia Commons. Private tabs, addresses, and site shortcuts are excluded.",
+              keys: ["search.wikipedia"], words: ["wikipedia", "preview", "rich results"]),
         .init(id: "field.top", group: "search", icon: "return",
               title: "Return takes the top suggestion", detail: "Return goes to the place on top of the list, not a search for what you typed",
               more: "As in Arc's command bar: the first place under the field is picked as you type, so no arrow key is needed. ↑ lets go of it, and Return searches what you typed. An address typed out still goes where it says.",
@@ -880,6 +891,7 @@ enum SettingsIndex {
         case "inspector.dark": return prefs.look != .dark
         case "sidebar.roomy", "sidebar.player", "sidebar.doorsUp", "sidebar.foldButton", "sidebar.narrowIcons": return prefs.sidebar && !prefs.sideIcons
         case "sidebar.hides", "sidebar.slides", "sidebar.topbar", "sidebar.topbarHides", "layout.cards", "pins.list", "pins.asRow": return prefs.sidebar
+        case "sidebar.topbarPlacement", "sidebar.topbarMatchesPage": return prefs.sidebar && prefs.zenTopBar
         case "layout.cardsFullScreen", "zen.borderless": return prefs.sidebar && prefs.cards
         case "address.width": return prefs.addressLine && !prefs.sidebar
         case "tabs.clickKeepsName": return prefs.addressLine && !prefs.iconColumn
@@ -918,6 +930,7 @@ enum SettingsIndex {
         case "tabs.liquid": return LiquidTab.available ? "Only with titles in the column, or the tabs across the top" : "Liquid Glass needs macOS 26"
         case "window.glass.style": return GlassStyle.liquidAvailable ? "Only with Glass on" : "Liquid Glass needs macOS 26"
         case "window.glass.clear", "window.glass.grain": return "With spaces on, in the space's menu › Colour…"
+        case "sidebar.topbarPlacement", "sidebar.topbarMatchesPage": return "Only with the top navigation bar on"
         case "sidebar.foldIcons": return "Only with the column down a side and not hidden until the edge"
         case "icloud.erase": return "Only while Sync with iCloud is on"
         case "tabs.clickKeepsName": return "Only with the address bar always shown, and titles in the column or tabs across the top"
@@ -1164,6 +1177,8 @@ extension SettingsIndex {
             "profiles.oneWindow": prefs.profilesInOneWindow,
             "tabs.mirror": prefs.mirrorsTabs,
             "sidebar.slides": prefs.slidesColumn,
+            "sidebar.topbarPlacement": prefs.toolbarPlacement.rawValue,
+            "sidebar.topbarMatchesPage": prefs.toolbarMatchesPage,
             "always": [
                 "splitView": prefs.splitView, "tabs.groups": prefs.usesTabGroups,
                 "panel.sites": prefs.sitesInPanel, "translate": PageTranslator.enabled,
@@ -1202,6 +1217,12 @@ extension SettingsIndex {
         case "keys.backspaceBack":
             guard let on = value as? Bool else { return false }
             prefs.backspaceGoesBack = on
+        case "sidebar.topbarPlacement":
+            guard let placement = (value as? String).flatMap(ToolbarPlacement.init) else { return false }
+            prefs.toolbarPlacement = placement
+        case "sidebar.topbarMatchesPage":
+            guard let on = value as? Bool else { return false }
+            prefs.toolbarMatchesPage = on
         case "sidebar.slides":
             guard let on = value as? Bool else { return false }
             prefs.slidesColumn = on

@@ -47,6 +47,8 @@ struct SplitStage: View {
                 case .even: browser.evenSplit()
                 case .separate: if let tab = browser.active { browser.detachSplit(tab) }
                 case .closeBoth: browser.closeSplit()
+                case .changeAxis:
+                    browser.setSplitAxis(split?.axis == .vertical ? .horizontal : .vertical)
                 }
             },
             hover: { hovered = $0 },
@@ -71,7 +73,7 @@ struct SplitStage: View {
                 ForEach(shown) { tab in
                     if let frame = frames[tab.id] {
                         PaneLayers(browser: browser, tab: tab, paired: shown.count > 1, width: frame.width,
-                                   hovered: hovered == tab.id, corner: corner, squareTop: squareTop)
+                                   hovered: hovered == tab.id, corner: corner, squareTop: squareTop && frame.minY == 0)
                             .frame(width: frame.width, height: frame.height)
                             .offset(x: frame.minX, y: frame.minY)
                     }
@@ -81,7 +83,7 @@ struct SplitStage: View {
                 // the split itself is shown.
                 if drag.preview == nil, let over = drag.over, over.browserID == ObjectIdentifier(browser),
                    let frame = frames[over.targetID] {
-                    SplitDropHint(width: frame.width)
+                    SplitDropHint(stacked: split?.axis == .vertical)
                         .frame(width: frame.width, height: frame.height)
                         .offset(x: frame.minX, y: frame.minY)
                         .transition(.opacity)
@@ -89,7 +91,7 @@ struct SplitStage: View {
                         .accessibilityHidden(true)
                 }
                 if let preview = drag.preview, preview.browserID == ObjectIdentifier(browser) {
-                    SplitDropPreview(preview: preview, tabs: browser.tabs,
+                    SplitDropPreview(preview: preview,
                                      split: browser.tabs.first { $0.id == preview.targetID }.flatMap(browser.split(for:)))
                         .transition(.opacity)
                         .allowsHitTesting(false)
@@ -106,42 +108,22 @@ struct SplitStage: View {
 /// Whisper-quiet edge indicators while dragging a tab over a page, signaling
 /// that either edge accepts a split drop without cluttering the page.
 struct SplitDropHint: View {
-    let width: CGFloat
+    let stacked: Bool
 
     var body: some View {
-        HStack(spacing: 0) {
+        let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+        layout {
             edgeIndicator
             Spacer(minLength: 0)
             edgeIndicator
         }
-        .padding(.horizontal, 8)
+        .padding(stacked ? .vertical : .horizontal, 8)
     }
 
     private var edgeIndicator: some View {
         Capsule(style: .continuous)
             .fill(Color.accentColor.opacity(0.38))
-            .frame(width: 4, height: 72)
-    }
-}
-
-/// Clean translucent drop target card used for Split View drag previews.
-struct SplitDropMark<Label: View>: View {
-    let emphasis: Bool
-    @ViewBuilder let label: () -> Label
-
-    var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
-        ZStack {
-            shape.fill(Color.accentColor.opacity(emphasis ? 0.12 : 0.06))
-            shape.strokeBorder(Color.accentColor.opacity(emphasis ? 0.72 : 0.35), lineWidth: emphasis ? 1.5 : 1)
-            label()
-                .foregroundStyle(Color.primary)
-                .padding(.horizontal, 12)
-                .padding(.vertical, 6)
-                .background(.regularMaterial, in: Capsule(style: .continuous))
-                .overlay(Capsule(style: .continuous).strokeBorder(Color.white.opacity(0.2), lineWidth: 0.75))
-                .shadow(color: .black.opacity(0.12), radius: 6, y: 2)
-        }
+            .frame(width: stacked ? 72 : 4, height: stacked ? 4 : 72)
     }
 }
 
@@ -233,12 +215,14 @@ private struct PaneLayers: View {
         }
         .overlay {
             if browser.prefs.edgeDropSplits && browser.prefs.splitView && !tab.isBlank {
-                HStack(spacing: 0) {
-                    EdgeURLDropStrip(onLeft: true) { url in
+                let stacked = browser.split(for: tab)?.axis == .vertical
+                let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+                layout {
+                    EdgeURLDropStrip(stacked: stacked) { url in
                         browser.openLinkBeside(url, from: tab, onLeft: true)
                     }
                     Spacer(minLength: 0)
-                    EdgeURLDropStrip(onLeft: false) { url in
+                    EdgeURLDropStrip(stacked: stacked) { url in
                         browser.openLinkBeside(url, from: tab, onLeft: false)
                     }
                 }
@@ -258,54 +242,35 @@ private struct PaneLayers: View {
 
 private struct SplitDropPreview: View {
     let preview: TabDrag.Preview
-    let tabs: [Tab]
     /// The split the page under the hand is in, which the carried tab
     /// joins: its pages are shown with the carried one among them.
     var split: TabSplit? = nil
 
-    private var carried: String {
-        let label = tabs.first { $0.id == preview.sourceID }?.label ?? ""
-        return label.isEmpty ? "New Tab" : label
-    }
-
-    /// Each page as it would stand, the carried one marked: of a page
-    /// alone, the two halves there always were.
-    private var places: [(id: String, title: String, proposed: Bool)] {
-        let label: (Tab.ID) -> String = { id in tabs.first { $0.id == id }?.label ?? "Page" }
-        var row = (split?.tabs ?? [preview.targetID]).filter { $0 != preview.sourceID }
-            .map { (id: $0.uuidString, title: label($0), proposed: false) }
-        let at = row.firstIndex { $0.id == preview.targetID.uuidString }.map { preview.side == .left ? $0 : $0 + 1 } ?? row.count
-        row.insert((id: "carried", title: carried, proposed: true), at: min(at, row.count))
-        return row
+    /// The order of the panes if the carried tab were dropped here.
+    private var dropPosition: (index: Int, paneCount: Int) {
+        let panes = (split?.tabs ?? [preview.targetID]).filter { $0 != preview.sourceID }
+        let index = panes.firstIndex(of: preview.targetID).map { preview.side == .left ? $0 : $0 + 1 } ?? panes.count
+        return (index, panes.count + 1)
     }
 
     var body: some View {
-        HStack(spacing: 8) {
-            ForEach(places, id: \.id) { place in
-                half(title: place.title, proposed: place.proposed)
+        let position = dropPosition
+        let layout = split?.axis == .vertical ? AnyLayout(VStackLayout(spacing: 8)) : AnyLayout(HStackLayout(spacing: 8))
+        layout {
+            ForEach(0..<position.paneCount, id: \.self) { index in
+                Group {
+                    if index == position.index {
+                        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+                        shape.fill(Color.accentColor.opacity(0.12))
+                            .overlay(shape.strokeBorder(Color.accentColor.opacity(0.72), lineWidth: 1.5))
+                    } else {
+                        Color.clear
+                    }
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding(10)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private func half(title: String, proposed: Bool) -> some View {
-        ZStack {
-            if proposed {
-                SplitDropMark(emphasis: true) {
-                    HStack(spacing: 6) {
-                        Image(systemName: "rectangle.split.2x1")
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(Color.accentColor)
-                        Text(preview.side == .left ? "Split Left" : "Split Right")
-                            .font(.system(size: 12, weight: .medium))
-                    }
-                }
-            } else {
-                // Keep the existing page clear and readable so the user sees where the split lands.
-                Color.clear
-            }
-        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
@@ -315,7 +280,7 @@ private struct SplitDropPreview: View {
 /// hovers, and scrolls straight through to the web view (`hitTest` only engages
 /// while a mouse button is held down for a drag).
 private struct EdgeURLDropStrip: View {
-    let onLeft: Bool
+    let stacked: Bool
     let onDropURL: (URL) -> Void
 
     @State private var targeted = false
@@ -331,7 +296,7 @@ private struct EdgeURLDropStrip: View {
                     )
                     .padding(8)
                     .overlay {
-                        Image(systemName: "rectangle.split.2x1")
+                        Image(systemName: stacked ? "rectangle.split.1x2" : "rectangle.split.2x1")
                             .font(.system(size: 16, weight: .semibold))
                             .foregroundStyle(Color.accentColor)
                     }
@@ -340,8 +305,8 @@ private struct EdgeURLDropStrip: View {
             }
             EdgeURLDropNSView(targeted: $targeted, onDropURL: onDropURL)
         }
-        .frame(width: 14)
-        .frame(maxHeight: .infinity)
+        .frame(width: stacked ? nil : 14, height: stacked ? 14 : nil)
+        .frame(maxWidth: stacked ? .infinity : nil, maxHeight: stacked ? nil : .infinity)
         .animation(Motion.quick, value: targeted)
     }
 }

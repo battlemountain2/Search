@@ -207,6 +207,26 @@ final class SplitManyTests: XCTestCase {
         }
     }
 
+    func testStackingKeepsPaneOrderSizesAndFocus() throws {
+        try withBrowser { browser, t in
+            browser.pair(t[2], with: t[1], onLeft: false)
+            let original = try XCTUnwrap(browser.activeSplit)
+            browser.setSplitSizes(original.id, [0.4, 0.6])
+            browser.setSplitAxis(.vertical)
+            let stacked = try XCTUnwrap(browser.activeSplit)
+            XCTAssertEqual(stacked.id, original.id)
+            XCTAssertEqual(stacked.axis, .vertical)
+            XCTAssertEqual(stacked.tabs, original.tabs)
+            XCTAssertEqual(stacked.sizes, [0.4, 0.6])
+            XCTAssertEqual(browser.activeID, t[2].id)
+            XCTAssertFalse(browser.focusPane(towardStart: true, along: .horizontal))
+            XCTAssertTrue(browser.focusPane(towardStart: true, along: .vertical))
+            XCTAssertEqual(browser.activeID, t[1].id)
+            XCTAssertTrue(browser.focusPane(towardStart: false, along: .vertical))
+            XCTAssertEqual(browser.activeID, t[2].id)
+        }
+    }
+
     func testLeaveAndSeparate() throws {
         try withBrowser { browser, t in
             browser.pair(t[2], with: t[1], onLeft: false)
