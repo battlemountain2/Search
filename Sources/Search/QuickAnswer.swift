@@ -25,6 +25,8 @@ enum QuickAnswer {
         let sourceLabel: String
         let swatch: Swatch?
         let multiline: Bool
+        var opensURL: Bool = false
+        var artwork: Data? = nil
     }
 
     struct Result: Equatable {

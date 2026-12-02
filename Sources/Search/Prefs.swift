@@ -268,6 +268,10 @@ final class Preferences: ObservableObject {
     @Published var audioExclusivity: Bool {
         didSet { store.set(audioExclusivity, forKey: "audio.exclusivity") }
     }
+    /// Automatically mute background tabs that start producing audio until focused.
+    @Published var autoMuteBackground: Bool {
+        didSet { store.set(autoMuteBackground, forKey: "tabs.autoMuteBackground") }
+    }
     /// Show 1-click Split View toggle pill on tab hovercards.
     @Published var hovercardSplit: Bool {
         didSet { store.set(hovercardSplit, forKey: "hovercard.split") }
@@ -1491,6 +1495,7 @@ final class Preferences: ObservableObject {
         zenDarkGlass = store.object(forKey: "zen.darkGlass") as? Bool ?? true
         zenBorderless = store.object(forKey: "zen.borderless") as? Bool ?? true
         audioExclusivity = store.object(forKey: "audio.exclusivity") as? Bool ?? true
+        autoMuteBackground = store.bool(forKey: "tabs.autoMuteBackground")
         hovercardSplit = store.object(forKey: "hovercard.split") as? Bool ?? true
         autoCleanUrl = store.object(forKey: "copy.autoClean") as? Bool ?? true
         slidesColumn = store.bool(forKey: Motion.slidesKey)
@@ -1561,7 +1566,7 @@ final class Preferences: ObservableObject {
         startsFresh = store.bool(forKey: Preferences.freshKey)
         confirmsQuit = store.bool(forKey: Preferences.confirmQuitKey)
         engineSuggests = store.bool(forKey: "search.suggest")
-        wikipediaPreviews = store.bool(forKey: "search.wikipedia")
+        wikipediaPreviews = store.object(forKey: "search.wikipedia") as? Bool ?? true
         siteNotifications = store.object(forKey: "notifications.ask") as? Bool ?? true
         showsTabShortcuts = store.bool(forKey: "tabs.shortcuts")
         showsReading = store.bool(forKey: "tabs.reading")

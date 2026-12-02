@@ -24,12 +24,13 @@ enum Reader {
         // ground is the window's own (Palette.ground); the text a shade
         // softer than Palette.ink, there being a lot of it.
         ":root{color-scheme:light;--r-ground:#fff;--r-ink:#171717;--r-quiet:#a3a3a3;",
-        "--r-aside:#555;--r-rule:#e8e8e8;--r-code:#f5f5f5;--r-picture:none}",
+        "--r-aside:#555;--r-rule:#e8e8e8;--r-code:#f5f5f5;--r-picture:none;",
+        "--r-font:ui-serif,Georgia,\"Times New Roman\",serif;--r-size:18px;--r-width:38em}",
         "@media (prefers-color-scheme:dark){:root:not([data-office-look=light]){" + dark + "}}",
         ":root[data-office-look=dark]{" + dark + "}",
         "html,body{background:var(--r-ground) !important;margin:0 !important;padding:0 !important}",
-        "#office-reader{max-width:38em;margin:0 auto;padding:72px 24px 160px;",
-        "font:400 18px/1.72 ui-serif,Georgia,\"Times New Roman\",serif;color:var(--r-ink)}",
+        "#office-reader{max-width:var(--r-width);margin:0 auto;padding:72px 24px 160px;",
+        "font:400 var(--r-size)/1.72 var(--r-font);color:var(--r-ink)}",
         "#office-reader h1{font:600 30px/1.24 -apple-system,BlinkMacSystemFont,sans-serif;",
         "margin:0 0 8px;letter-spacing:-0.01em}",
         "#office-reader .office-from{font:400 12px/1 -apple-system,sans-serif;color:var(--r-quiet);",
@@ -575,14 +576,90 @@ enum Reader {
             ? "document.documentElement.removeAttribute('data-office-look');"
             : "document.documentElement.setAttribute('data-office-look','\(look.rawValue)');"
     }
+
+    enum FontFace: String, CaseIterable, Identifiable {
+        case serif, sans, mono
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .serif: return "Serif"
+            case .sans: return "Sans"
+            case .mono: return "Mono"
+            }
+        }
+        var css: String {
+            switch self {
+            case .serif: return "ui-serif,Georgia,\"Times New Roman\",serif"
+            case .sans: return "-apple-system,BlinkMacSystemFont,\"SF Pro Text\",sans-serif"
+            case .mono: return "ui-monospace,\"SF Mono\",Menlo,monospace"
+            }
+        }
+    }
+
+    enum Width: String, CaseIterable, Identifiable {
+        case narrow, standard, wide
+        var id: String { rawValue }
+        var title: String {
+            switch self {
+            case .narrow: return "Narrow"
+            case .standard: return "Medium"
+            case .wide: return "Wide"
+            }
+        }
+        var em: Int {
+            switch self {
+            case .narrow: return 32
+            case .standard: return 38
+            case .wide: return 48
+            }
+        }
+    }
+
+    static let defaultSize = 18
+    static let sizeRange = 14...26
+
+    static var fontFace: FontFace {
+        get { Store.settings.string(forKey: "reader.font").flatMap(FontFace.init) ?? .serif }
+        set { Store.settings.set(newValue.rawValue, forKey: "reader.font") }
+    }
+
+    static var fontSize: Int {
+        get {
+            guard let raw = Store.settings.object(forKey: "reader.fontSize") as? Int else { return defaultSize }
+            return min(sizeRange.upperBound, max(sizeRange.lowerBound, raw))
+        }
+        set { Store.settings.set(min(sizeRange.upperBound, max(sizeRange.lowerBound, newValue)), forKey: "reader.fontSize") }
+    }
+
+    static var columnWidth: Width {
+        get { Store.settings.string(forKey: "reader.width").flatMap(Width.init) ?? .standard }
+        set { Store.settings.set(newValue.rawValue, forKey: "reader.width") }
+    }
+
+    /// Applies persisted Reader typography, text size, and column width via CSS variables.
+    static func applyStyle() -> String {
+        """
+        (function(){var s=document.documentElement.style;\
+        s.setProperty('--r-font','\(fontFace.css)');\
+        s.setProperty('--r-size','\(fontSize)px');\
+        s.setProperty('--r-width','\(columnWidth.em)em');})();
+        """
+    }
+
+    static func applyAppearance() -> String {
+        apply(look) + applyStyle()
+    }
 }
 
-/// The article's own light and dark, in its corner while it is up, with
-/// reading mode following the window (Settings › General). Quiet until the
-/// pointer comes to it.
+/// The article's own light and dark, plus typography and column width,
+/// in its corner while Reader Mode is up. Quiet until pointed to.
 struct ReaderLook: View {
     let tab: Tab
     @State private var look = Reader.look
+    @State private var font = Reader.fontFace
+    @State private var fontSize = Reader.fontSize
+    @State private var width = Reader.columnWidth
+    @State private var showCustomizer = false
     @State private var hovering = false
     @Environment(\.colorScheme) private var window
 
@@ -602,7 +679,31 @@ struct ReaderLook: View {
                         .contentShape(Capsule())
                 }
                 .buttonStyle(.plain)
+                .focusable(false)
+                .focusEffectDisabled()
                 .help(each == .system ? "As the window is" : each.title)
+            }
+
+            Divider()
+                .frame(height: 12)
+                .padding(.horizontal, 2)
+
+            Button {
+                showCustomizer.toggle()
+            } label: {
+                Text("Aa")
+                    .font(.system(size: 11, weight: .semibold, design: .serif))
+                    .foregroundStyle(showCustomizer ? Palette.ink : Palette.muted)
+                    .frame(width: 26, height: 22)
+                    .background(Capsule().fill(showCustomizer ? Palette.wash : .clear))
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .focusable(false)
+            .focusEffectDisabled()
+            .help("Customize Reader Typography & Width")
+            .popover(isPresented: $showCustomizer, arrowEdge: .bottom) {
+                customizerPopover
             }
         }
         .padding(3)
@@ -610,13 +711,142 @@ struct ReaderLook: View {
         .overlay(Capsule().strokeBorder(Palette.hairline, lineWidth: 1))
         // In the article's colours, which may not be the window's.
         .environment(\.colorScheme, look == .dark ? .dark : look == .light ? .light : window)
-        .opacity(hovering ? 1 : 0.55)
+        .opacity(hovering || showCustomizer ? 1 : 0.55)
         .onHover { hovering = $0 }
         .animation(Motion.quick, value: hovering)
         .animation(Motion.quick, value: look)
         .padding(14)
-        // An article read in another tab may have been given another look
+        // An article read in another tab may have been given another look or style
         // since: the one kept is the one it wears when it comes back.
-        .onAppear { tab.built?.evaluateJavaScript(Reader.apply(look)) }
+        .onAppear { tab.built?.evaluateJavaScript(Reader.applyAppearance()) }
+    }
+
+    private var customizerPopover: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Font")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                HStack(spacing: 3) {
+                    ForEach(Reader.FontFace.allCases) { each in
+                        Button {
+                            font = each
+                            Reader.fontFace = each
+                            syncStyle()
+                        } label: {
+                            Text(each.title)
+                                .font(.system(size: 11, weight: font == each ? .semibold : .regular))
+                                .foregroundStyle(font == each ? Palette.ink : Palette.muted)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(font == each ? Palette.wash : .clear))
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .focusEffectDisabled()
+                    }
+                }
+            }
+
+            HStack {
+                Text("Text Size")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                HStack(spacing: 4) {
+                    Button {
+                        stepSize(-1)
+                    } label: {
+                        Text("A-")
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 28, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Palette.wash.opacity(0.6)))
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .focusEffectDisabled()
+                    .disabled(fontSize <= Reader.sizeRange.lowerBound)
+
+                    Text("\(fontSize)pt")
+                        .font(.system(size: 11, weight: .medium, design: .monospaced))
+                        .foregroundStyle(Palette.ink)
+                        .frame(width: 34, alignment: .center)
+
+                    Button {
+                        stepSize(1)
+                    } label: {
+                        Text("A+")
+                            .font(.system(size: 11, weight: .medium))
+                            .frame(width: 28, height: 22)
+                            .background(RoundedRectangle(cornerRadius: 6).fill(Palette.wash.opacity(0.6)))
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .focusEffectDisabled()
+                    .disabled(fontSize >= Reader.sizeRange.upperBound)
+                }
+            }
+
+            HStack {
+                Text("Width")
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(Palette.muted)
+                Spacer()
+                HStack(spacing: 3) {
+                    ForEach(Reader.Width.allCases) { each in
+                        Button {
+                            width = each
+                            Reader.columnWidth = each
+                            syncStyle()
+                        } label: {
+                            Text(each.title)
+                                .font(.system(size: 11, weight: width == each ? .semibold : .regular))
+                                .foregroundStyle(width == each ? Palette.ink : Palette.muted)
+                                .padding(.horizontal, 7)
+                                .padding(.vertical, 4)
+                                .background(RoundedRectangle(cornerRadius: 6).fill(width == each ? Palette.wash : .clear))
+                        }
+                        .buttonStyle(.plain)
+                        .focusable(false)
+                        .focusEffectDisabled()
+                    }
+                }
+            }
+
+            if font != .serif || fontSize != Reader.defaultSize || width != .standard {
+                Button {
+                    font = .serif
+                    fontSize = Reader.defaultSize
+                    width = .standard
+                    Reader.fontFace = .serif
+                    Reader.fontSize = Reader.defaultSize
+                    Reader.columnWidth = .standard
+                    syncStyle()
+                } label: {
+                    Text("Reset Defaults")
+                        .font(.system(size: 11))
+                        .foregroundStyle(Palette.muted)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .focusEffectDisabled()
+            }
+        }
+        .padding(12)
+        .frame(width: 230)
+    }
+
+    private func stepSize(_ delta: Int) {
+        let next = min(Reader.sizeRange.upperBound, max(Reader.sizeRange.lowerBound, fontSize + delta))
+        guard next != fontSize else { return }
+        fontSize = next
+        Reader.fontSize = next
+        syncStyle()
+    }
+
+    private func syncStyle() {
+        tab.built?.evaluateJavaScript(Reader.applyStyle())
     }
 }

@@ -340,6 +340,13 @@ final class Tab: ObservableObject, Identifiable {
     /// view's `configuration` is a copy made afresh at every reading, which
     /// cost more than everything else done at a link followed.
     private(set) var contentController: WKUserContentController?
+
+    /// Synchronous first-frame toolbar tint update from WebKit metadata without
+    /// triggering an offscreen GPU snapshot during page load.
+    func applyToolbarThemeColorHint() {
+        guard let color = built?.themeColor ?? built?.underPageBackgroundColor else { return }
+        if toolbarThemeColor != color { toolbarThemeColor = color }
+    }
     private var configuration: WKWebViewConfiguration
     let extensionReturn = ExtensionReturnNavigation()
 
@@ -712,6 +719,8 @@ final class Tab: ObservableObject, Identifiable {
     /// next, so it is set on a view built new before that view begins loading
     /// the tab's page (see build()).
     @Published var muted = false
+    /// True when Search automatically muted this tab in the background (so focusing it unmutes it again).
+    private(set) var autoMuted = false
     /// An extension is recording from this tab's page (see RecordingIndicator).
     @Published var recording = false
     /// A coding agent is working in this tab now (AgentControl): a dot on
@@ -721,8 +730,15 @@ final class Tab: ObservableObject, Identifiable {
     /// Not `web`: a tab asleep is muted without being woken, and hears of
     /// it when its page is built again.
     func toggleMute() {
-        muted.toggle()
-        if let built { Muter.set(muted, on: built) }
+        setMuted(!muted, auto: false)
+    }
+
+    /// Sets mute state cleanly while tracking whether Search applied it automatically.
+    func setMuted(_ on: Bool, auto: Bool) {
+        autoMuted = on ? auto : false
+        guard muted != on else { return }
+        muted = on
+        if let built { Muter.set(on, on: built) }
     }
 
     /// Whether this tab has any media element (noisy, playing video, stilled or muted).
@@ -869,6 +885,111 @@ final class Tab: ObservableObject, Identifiable {
     /// Progressive Web App metadata if this site supports standalone app mode.
     @Published var pwa: PWAInfo? = nil
     @Published private(set) var toolbarThemeColor: NSColor?
+    private var lastColorSampleAt: TimeInterval = 0
+
+    /// Samples the top-edge background color of the rendered page so `Match Page Color`
+    /// adapts even when sites do not declare `<meta name="theme-color">`.
+    func refreshToolbarThemeColor(retryAfter settleDelay: TimeInterval = 0) {
+        guard !isBlank, !asleep, let web = built, Shared.prefs.toolbarMatchesPage else {
+            if isBlank && toolbarThemeColor != nil { toolbarThemeColor = nil }
+            return
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        if settleDelay == 0, now - lastColorSampleAt < 0.08, toolbarThemeColor != nil { return }
+        lastColorSampleAt = now
+
+        if let explicit = web.themeColor, explicit.alphaComponent > 0.85, toolbarThemeColor == nil {
+            toolbarThemeColor = explicit
+        }
+        let width = web.bounds.width
+        let height = web.bounds.height
+        guard width >= 24, height >= 24 else {
+            let fallback = web.themeColor ?? web.underPageBackgroundColor
+            if toolbarThemeColor != fallback { toolbarThemeColor = fallback }
+            return
+        }
+
+        let targetURL = web.url
+        let config = WKSnapshotConfiguration()
+        // Use a 48pt band at 128px width so wide windows never round scaled height down to 0px.
+        config.rect = CGRect(x: 0, y: 0, width: width, height: 48)
+        config.snapshotWidth = 128
+        web.takeSnapshot(with: config) { [weak self, weak web] image, _ in
+            MainActor.assumeIsolated {
+                guard let self, let web, self.built === web, web.url == targetURL, !self.isBlank else { return }
+                let sampled = Self.dominantTopStripColor(from: image)
+                let fallback = web.themeColor ?? web.underPageBackgroundColor
+                let resolved = sampled ?? fallback
+                if self.toolbarThemeColor != resolved {
+                    self.toolbarThemeColor = resolved
+                }
+                if settleDelay > 0 {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self, weak web] in
+                        guard let self, let web, self.built === web, web.url == targetURL else { return }
+                        self.refreshToolbarThemeColor(retryAfter: 0)
+                    }
+                }
+            }
+        }
+    }
+
+    private static func dominantTopStripColor(from image: NSImage?) -> NSColor? {
+        guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
+              let srgb = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        let w = cg.width
+        let h = cg.height
+        guard w >= 4, h >= 1 else { return nil }
+
+        var pixels = [UInt8](repeating: 0, count: w * h * 4)
+        let drawn: Bool = pixels.withUnsafeMutableBytes { raw in
+            guard let ctx = CGContext(
+                data: raw.baseAddress, width: w, height: h, bitsPerComponent: 8,
+                bytesPerRow: w * 4, space: srgb, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        guard drawn else { return nil }
+
+        var buckets: [Int: (r: Double, g: Double, b: Double, count: Int)] = [:]
+        var total = 0
+        var sumR = 0.0
+        var sumG = 0.0
+        var sumB = 0.0
+        let xStart = min(1, w - 1)
+        let xEnd = max(xStart + 1, w - 1)
+        // Inspect only the topmost rows touching the integrated toolbar edge.
+        let yMax = min(h, 2)
+
+        for y in 0..<yMax {
+            for x in xStart..<xEnd {
+                let offset = (y * w + x) * 4
+                let a = Double(pixels[offset + 3]) / 255.0
+                guard a >= 0.85 else { continue }
+                let r = min(1.0, Double(pixels[offset]) / 255.0 / a)
+                let g = min(1.0, Double(pixels[offset + 1]) / 255.0 / a)
+                let b = min(1.0, Double(pixels[offset + 2]) / 255.0 / a)
+                let key = (Int(r * 15) << 8) | (Int(g * 15) << 4) | Int(b * 15)
+                var bucket = buckets[key] ?? (0, 0, 0, 0)
+                bucket.r += r
+                bucket.g += g
+                bucket.b += b
+                bucket.count += 1
+                buckets[key] = bucket
+                sumR += r
+                sumG += g
+                sumB += b
+                total += 1
+            }
+        }
+        guard total > 0 else { return nil }
+        if let best = buckets.values.max(by: { $0.count < $1.count }),
+           Double(best.count) / Double(total) >= 0.35 {
+            let n = Double(best.count)
+            return NSColor(srgbRed: best.r / n, green: best.g / n, blue: best.b / n, alpha: 1)
+        }
+        return NSColor(srgbRed: sumR / Double(total), green: sumG / Double(total), blue: sumB / Double(total), alpha: 1)
+    }
     /// A private tab's own Always Allow: only for as long as the tab, never
     /// written anywhere, as its Keep This Site Awake.
     var popupSites: Set<String> = []
@@ -1263,7 +1384,14 @@ final class Tab: ObservableObject, Identifiable {
                     if let now = self.committed, now.scheme == fresh.scheme, now.host() == fresh.host(), now.port == fresh.port {
                         self.committed = fresh
                     }
-                    if moved { self.adoptIcon() }
+                    if moved {
+                        self.adoptIcon()
+                        if Shared.prefs.toolbarMatchesPage {
+                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
+                                self?.refreshToolbarThemeColor(retryAfter: 0)
+                            }
+                        }
+                    }
                     // A darkened page that moved to another address of its
                     // own is watched again for a while (see Dusk.swift).
                     if self.dusked, !moved { self.built?.evaluateInSearch("window.__officeDusk && window.__officeDusk.again()") }
@@ -1299,7 +1427,13 @@ final class Tab: ObservableObject, Identifiable {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let color = self.built?.themeColor
-                    if self.toolbarThemeColor != color { self.toolbarThemeColor = color }
+                    if let color {
+                        if self.toolbarThemeColor != color { self.toolbarThemeColor = color }
+                    } else if Shared.prefs.toolbarMatchesPage {
+                        self.refreshToolbarThemeColor(retryAfter: 0)
+                    } else if self.toolbarThemeColor != nil {
+                        self.toolbarThemeColor = nil
+                    }
                     if let color, let cur = self.pwa {
                         self.pwa = PWAInfo(
                             name: cur.name,
@@ -2840,6 +2974,18 @@ final class PageView: WKWebView {
                 while at < menu.items.count, menu.items[at].isAlternate { at += 1 }
                 menu.insertItem(beside, at: at)
             }
+            if browser != nil, let peekItem = item.copy() as? NSMenuItem {
+                peekItem.title = "Peek at Link"
+                peekItem.identifier = NSUserInterfaceItemIdentifier("SearchOpenLinkInPeek")
+                peekItem.keyEquivalentModifierMask = []
+                peekItem.isAlternate = false
+                peekItem.target = self
+                peekItem.action = #selector(openLinkPeek(_:))
+                var at = index + 1
+                while at < menu.items.count,
+                      menu.items[at].isAlternate || menu.items[at].identifier?.rawValue == "SearchOpenLinkInSplitView" { at += 1 }
+                menu.insertItem(peekItem, at: at)
+            }
             // Open Link in Private Tab (#902), as the bookmarks bar has it:
             // after the items above, in a tab that keeps nothing. Not on a
             // private page, where Open Link in New Tab is private already.
@@ -2852,8 +2998,29 @@ final class PageView: WKWebView {
                 shy.action = #selector(openLinkPrivate(_:))
                 var at = index + 1
                 while at < menu.items.count,
-                      menu.items[at].isAlternate || menu.items[at].identifier?.rawValue == "SearchOpenLinkInSplitView" { at += 1 }
+                      menu.items[at].isAlternate
+                        || menu.items[at].identifier?.rawValue == "SearchOpenLinkInSplitView"
+                        || menu.items[at].identifier?.rawValue == "SearchOpenLinkInPeek" { at += 1 }
                 menu.insertItem(shy, at: at)
+            }
+            if browser != nil,
+               let host = hoveredLinkURL?.host(),
+               let app = PWAInstaller.installedApp(forHost: host),
+               let appItem = item.copy() as? NSMenuItem {
+                appItem.title = "Open Link in \(app.name)"
+                appItem.identifier = NSUserInterfaceItemIdentifier("SearchOpenLinkInWebApp")
+                appItem.representedObject = app.bundleURL
+                appItem.keyEquivalentModifierMask = []
+                appItem.isAlternate = false
+                appItem.target = self
+                appItem.action = #selector(openLinkInWebApp(_:))
+                var at = index + 1
+                while at < menu.items.count,
+                      menu.items[at].isAlternate
+                        || menu.items[at].identifier?.rawValue == "SearchOpenLinkInSplitView"
+                        || menu.items[at].identifier?.rawValue == "SearchOpenLinkInPeek"
+                        || menu.items[at].identifier?.rawValue == "SearchOpenLinkInPrivateTab" { at += 1 }
+                menu.insertItem(appItem, at: at)
             }
             openLink = (item.target, item.action)
             item.title = "Open Link in New Tab"
@@ -3005,6 +3172,8 @@ final class PageView: WKWebView {
     /// the page's process (Browser's createWebViewWith), so the mark lasts a
     /// second and is used up by the first tab asked for.
     private var openLink: (target: AnyObject?, action: Selector?) = (nil, nil)
+    /// Most recent hovered link resolved by `HoveredLink`, used to show host-specific link actions.
+    var hoveredLinkURL: URL?
     private var behindSince: Date?
 
     @objc private func openLinkBehind(_ item: NSMenuItem) {
@@ -3079,6 +3248,35 @@ final class PageView: WKWebView {
     func takePrivate() -> Bool {
         defer { privateSince = nil }
         return privateSince.map { Date().timeIntervalSince($0) < 1 } ?? false
+    }
+
+    private var peekSince: Date?
+
+    @objc private func openLinkPeek(_ item: NSMenuItem) {
+        guard let action = openLink.action else { return }
+        peekSince = Date()
+        NSApp.sendAction(action, to: openLink.target, from: item)
+    }
+
+    /// Whether the tab being made now is the menu's, to preview in Peek.
+    func takePeek() -> Bool {
+        defer { peekSince = nil }
+        return peekSince.map { Date().timeIntervalSince($0) < 1 } ?? false
+    }
+
+    private var webAppSince: (date: Date, appURL: URL?)?
+
+    @objc private func openLinkInWebApp(_ item: NSMenuItem) {
+        guard let action = openLink.action else { return }
+        webAppSince = (Date(), item.representedObject as? URL)
+        NSApp.sendAction(action, to: openLink.target, from: item)
+    }
+
+    /// Returns the requested installed web app bundle URL if triggered in the last second.
+    func takeWebApp() -> URL? {
+        defer { webAppSince = nil }
+        guard let pending = webAppSince, Date().timeIntervalSince(pending.date) < 1 else { return nil }
+        return pending.appURL
     }
 
     @objc private func searchSelection(_ item: NSMenuItem) {

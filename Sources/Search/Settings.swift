@@ -773,6 +773,7 @@ struct SettingsPanel: View {
             }
         case "tabs.sleep.dim": Switch(on: $prefs.dimsSleepingTabs)
         case "audio.exclusivity": Switch(on: $prefs.audioExclusivity)
+        case "tabs.autoMuteBackground": Switch(on: $prefs.autoMuteBackground)
         case "hovercard.split": Switch(on: $prefs.hovercardSplit)
         case "tabs.close.after":
             Picker("", selection: $prefs.tabLife) {

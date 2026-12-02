@@ -64,8 +64,10 @@ final class HoveredLink: NSObject, WKScriptMessageHandler {
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
         guard let address = message.body as? String else { return }
         MainActor.assumeIsolated {
-            guard let tab, message.webView === tab.built else { return }
-            tab.onLink?(tab, address.isEmpty ? nil : address)
+            guard let tab, let view = tab.built, message.webView === view else { return }
+            let trimmed = address.isEmpty ? nil : address
+            view.hoveredLinkURL = trimmed.flatMap(URL.init(string:))
+            tab.onLink?(tab, trimmed)
         }
     }
 }

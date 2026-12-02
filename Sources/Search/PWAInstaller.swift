@@ -275,12 +275,17 @@ enum PWAInstaller {
     }
 
     /// Finds an installed standalone PWA matching `host` (e.g. "youtube.com", "github.com").
-    static func installedAppURL(forHost host: String) -> URL? {
+    static func installedApp(forHost host: String) -> InstalledApp? {
         let lower = host.lowercased()
         return installedApps().first { app in
             let appHost = app.host.lowercased()
             return !appHost.isEmpty && (lower == appHost || lower.hasSuffix("." + appHost) || appHost.hasSuffix("." + lower))
-        }?.bundleURL
+        }
+    }
+
+    /// Finds the bundle URL for an installed standalone PWA matching `host`.
+    static func installedAppURL(forHost host: String) -> URL? {
+        installedApp(forHost: host)?.bundleURL
     }
 
     /// Launches a specific URL inside an installed Search PWA bundle and syncs matching Space cookies.

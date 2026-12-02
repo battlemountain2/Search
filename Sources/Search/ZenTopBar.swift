@@ -10,7 +10,7 @@ struct ZenTopBar: View {
     @ObservedObject var prefs: Preferences
     var ground = RowGround.own
 
-    static let height: CGFloat = 34
+    static let height: CGFloat = 38
 
     @State private var capsuleHovered = false
     @State private var showToolbox = false
@@ -20,22 +20,39 @@ struct ZenTopBar: View {
     @State private var navWidth: CGFloat = 76
     @State private var extWidth: CGFloat = 76
 
-    var body: some View {
-        ZStack {
-            HStack(spacing: 6) {
-                navigationControls
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { navWidth = $0 }
-                Spacer(minLength: 0)
-                pinnedExtensionsCluster
-                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { extWidth = $0 }
-            }
+    private var isIntegrated: Bool {
+        ground == .card || (ground == .continuous && prefs.toolbarPlacement == .integrated)
+    }
 
-            addressCapsule
-                .padding(.horizontal, max(navWidth, extWidth) + 10)
+    var body: some View {
+        Group {
+            if isIntegrated {
+                HStack(spacing: 6) {
+                    navigationControls
+                    integratedAddressBar
+                        .frame(maxWidth: .infinity)
+                    integratedTrailingCluster
+                }
+                .padding(.horizontal, ground == .card ? 10 : 10)
+            } else {
+                ZStack {
+                    HStack(spacing: 6) {
+                        navigationControls
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { navWidth = $0 }
+                        Spacer(minLength: 0)
+                        pinnedExtensionsCluster
+                            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { extWidth = $0 }
+                    }
+
+                    addressCapsule
+                        .padding(.horizontal, max(navWidth, extWidth) + 10)
+                }
+                .padding(.horizontal, 6)
+            }
         }
-        .padding(.horizontal, ground == .card ? 8 : 6)
-        .padding(.bottom, 2)
+        .padding(.bottom, isIntegrated ? 0 : 2)
         .frame(height: ZenTopBar.height)
+        .modifier(ToolbarContrastModifier(tab: browser.active, enabled: prefs.toolbarMatchesPage))
         .background(WindowDragBar())
         .background {
             if ground != .card {
@@ -95,6 +112,171 @@ struct ZenTopBar: View {
                 Color.clear.frame(width: 76, height: 24)
             }
         }
+    }
+
+    // MARK: - Integrated Address Bar (Dia Style)
+
+    @ViewBuilder
+    private var integratedAddressBar: some View {
+        let tab = browser.active
+        let isEditing = browser.editingInline
+        let shy = tab?.shy == true
+        let burner = tab?.burner == true
+        let highlighted = capsuleHovered || isEditing || showSiteCard || showToolbox
+
+        HStack(spacing: 6) {
+            if let tab, (tab.burner || tab.shy || (!tab.isBlank && tab.address?.scheme != "https")) {
+                securityButton(for: tab)
+            } else if tab == nil || tab?.isBlank == true || isEditing {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 10.5, weight: .medium))
+                    .foregroundStyle(Palette.muted.opacity(0.75))
+                    .frame(width: 14, height: 14)
+            }
+
+            if burner {
+                Text("BURNER")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .tracking(0.3)
+                    .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.30))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 4))
+            } else if shy {
+                Text("PRIVATE")
+                    .font(.system(size: 8.5, weight: .semibold))
+                    .tracking(0.3)
+                    .foregroundStyle(Color.purple.opacity(0.95))
+                    .padding(.horizontal, 5)
+                    .padding(.vertical, 1.5)
+                    .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+            }
+
+            if isEditing {
+                AddressField(browser: browser, size: 12.5)
+                    .frame(maxWidth: .infinity)
+            } else {
+                Button {
+                    Haptics.tap()
+                    if !browser.editing {
+                        browser.edit()
+                        browser.inlineEdit = true
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        if let tab, !tab.isBlank {
+                            Text(displayDomain(for: tab))
+                                .font(.system(size: 12.5, weight: .medium))
+                                .foregroundStyle(Palette.ink.opacity(0.95))
+                                .lineLimit(1)
+
+                            let pageTitle = tab.title.trimmingCharacters(in: .whitespacesAndNewlines)
+                            let domain = displayDomain(for: tab)
+                            if !pageTitle.isEmpty,
+                               pageTitle.lowercased() != domain.lowercased(),
+                               !pageTitle.lowercased().hasPrefix(domain.lowercased()) {
+                                Text("/")
+                                    .font(.system(size: 12, weight: .regular))
+                                    .foregroundStyle(Palette.muted.opacity(0.45))
+                                Text(pageTitle)
+                                    .font(.system(size: 12.5, weight: .regular))
+                                    .foregroundStyle(Palette.muted.opacity(0.72))
+                                    .lineLimit(1)
+                                    .truncationMode(.tail)
+                            }
+                        } else {
+                            Text("Search or enter address")
+                                .font(.system(size: 12.5, weight: .regular))
+                                .foregroundStyle(Palette.muted.opacity(0.75))
+                                .lineLimit(1)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .focusable(false)
+                .focusEffectDisabled()
+                .help("Click to edit URL or search inline   ⌘L for floating")
+            }
+
+            if highlighted, !isEditing, let tab {
+                HStack(spacing: 2) {
+                    if let pwa = tab.pwa {
+                        pwaButton(for: tab, pwa: pwa)
+                    }
+                    Button {
+                        Haptics.tap()
+                        showToolbox.toggle()
+                    } label: {
+                        Image(systemName: "slider.horizontal.3")
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(showToolbox ? Color.accentColor : Palette.ink.opacity(0.75))
+                            .frame(width: 20, height: 20)
+                            .background(showToolbox ? Palette.ink.opacity(0.10) : Color.clear, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .focusable(false)
+                    .focusEffectDisabled()
+                    .help("Page Actions & Site Settings")
+                    .popover(isPresented: $showToolbox, arrowEdge: .bottom) {
+                        UrlToolboxView(browser: browser, tab: tab) {
+                            showToolbox = false
+                        }
+                    }
+                }
+                .transition(.opacity.combined(with: .scale(scale: 0.94, anchor: .trailing)))
+            }
+        }
+        .padding(.horizontal, 8)
+        .frame(height: 27)
+        .background {
+            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+                .fill(
+                    burner ? Color.orange.opacity(highlighted ? 0.18 : 0.11)
+                    : (shy ? Color.purple.opacity(highlighted ? 0.18 : 0.11)
+                    : (highlighted ? Palette.ink.opacity(0.07) : Color.clear))
+                )
+        }
+        .overlay(alignment: .bottom) {
+            if let tab, tab.loading {
+                Capsule()
+                    .fill(Color.accentColor.opacity(0.8))
+                    .frame(height: 1.5)
+                    .padding(.horizontal, 6)
+                    .transition(.opacity)
+                    .allowsHitTesting(false)
+            }
+        }
+        .overlay {
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                .strokeBorder(
+                    isEditing
+                        ? Color.accentColor.opacity(0.50)
+                        : (capsuleHovered ? Palette.hairline.opacity(0.75) : Color.clear),
+                    lineWidth: 0.75
+                )
+                .allowsHitTesting(false)
+        }
+        .animation(Motion.quick, value: capsuleHovered)
+        .animation(Motion.quick, value: highlighted)
+        .animation(Motion.quick, value: isEditing)
+        .overlay(alignment: .topLeading) {
+            if isEditing {
+                Omnibox(browser: browser, over: false, listOnly: max(min(capsuleFrame.width, 620), 420))
+                    .offset(y: 29)
+            }
+        }
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { capsuleFrame = $0 }
+        .onChange(of: isEditing, initial: true) { _, on in watchInlineClicks(on) }
+        .onDisappear { watchInlineClicks(false) }
+        .onHover { capsuleHovered = $0 }
+    }
+
+    @ViewBuilder
+    private var integratedTrailingCluster: some View {
+        ExtensionSlot(browser: browser, edge: .bottom, room: 4, showDoor: false)
     }
 
     // MARK: - Address Capsule (Clean Office Commun / Zen Style)
@@ -175,7 +357,7 @@ struct ZenTopBar: View {
             }
             .padding(.leading, 7)
             .padding(.trailing, 3)
-            .frame(minWidth: 180, maxWidth: browser.editingInline ? 460 : 380, maxHeight: 24)
+            .frame(minWidth: 180, maxWidth: browser.editingInline ? 520 : (isIntegrated ? 440 : 380), maxHeight: 24)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .fill(capsuleFill(for: tab))
@@ -196,9 +378,10 @@ struct ZenTopBar: View {
             )
             .overlay {
                 if !tab.shy && !tab.burner && !browser.editingInline {
+                    let active = capsuleHovered || showToolbox || showSiteCard
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .strokeBorder(
-                            Palette.hairline.opacity(capsuleHovered || showToolbox ? 0.95 : 0.65),
+                            Palette.hairline.opacity(active ? 0.95 : (isIntegrated ? 0 : 0.65)),
                             lineWidth: 0.5
                         )
                         .allowsHitTesting(false)
@@ -249,15 +432,21 @@ struct ZenTopBar: View {
             }
             .padding(.leading, 7)
             .padding(.trailing, 3)
-            .frame(minWidth: 180, maxWidth: browser.editingInline ? 460 : 380, maxHeight: 24)
+            .frame(minWidth: 180, maxWidth: browser.editingInline ? 520 : (isIntegrated ? 440 : 380), maxHeight: 24)
             .background(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(capsuleHovered || browser.editingInline ? Palette.ink.opacity(0.085) : Palette.ink.opacity(0.045))
+                    .fill(
+                        (capsuleHovered || browser.editingInline)
+                            ? Palette.ink.opacity(0.085)
+                            : (isIntegrated ? Color.clear : Palette.ink.opacity(0.045))
+                    )
             )
             .overlay(
                 RoundedRectangle(cornerRadius: 7, style: .continuous)
                     .strokeBorder(
-                        browser.editingInline ? Color.accentColor.opacity(0.45) : Palette.hairline.opacity(capsuleHovered ? 0.95 : 0.65),
+                        browser.editingInline
+                            ? Color.accentColor.opacity(0.45)
+                            : Palette.hairline.opacity(capsuleHovered ? 0.95 : (isIntegrated ? 0 : 0.65)),
                         lineWidth: 0.5
                     )
                     .allowsHitTesting(false)
@@ -286,7 +475,10 @@ struct ZenTopBar: View {
     private func capsuleFill(for tab: Tab) -> Color {
         if tab.burner { return Color.orange.opacity(0.12) }
         if tab.shy { return Color.purple.opacity(0.12) }
-        return (capsuleHovered || showToolbox || browser.editingInline) ? Palette.ink.opacity(0.085) : Palette.ink.opacity(0.045)
+        if capsuleHovered || showToolbox || showSiteCard || browser.editingInline {
+            return Palette.ink.opacity(0.085)
+        }
+        return isIntegrated ? .clear : Palette.ink.opacity(0.045)
     }
 
     private func capsuleStroke(for tab: Tab) -> Color {
@@ -627,9 +819,9 @@ private struct ZenToolbarButton: View {
             action()
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 10.5, weight: .medium))
+                .font(.system(size: 11.5, weight: .medium))
                 .foregroundStyle(disabled ? Palette.muted.opacity(0.35) : Palette.ink)
-                .frame(width: 24, height: 24)
+                .frame(width: 26, height: 26)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
                         .fill(!disabled && hovering ? Palette.ink.opacity(0.08) : .clear)
@@ -1024,11 +1216,46 @@ struct SiteSecurityPopoverView: View {
     }
 }
 
-/// Match the declared WebKit theme with a restrained wash so button contrast
-/// continues to follow the window's appearance.
+/// Observes the active tab's sampled header color and adapts toolbar text/icon contrast when `Match Page Color` is enabled.
+struct ToolbarContrastModifier: ViewModifier {
+    let tab: Tab?
+    let enabled: Bool
+
+    func body(content: Content) -> some View {
+        if enabled, let tab {
+            ObservedHost(tab: tab) { content }
+        } else {
+            content
+        }
+    }
+
+    private struct ObservedHost<Inner: View>: View {
+        @ObservedObject var tab: Tab
+        let inner: () -> Inner
+
+        var body: some View {
+            if let scheme = ToolbarTint.adaptedScheme(for: tab, matchesPage: true) {
+                inner().environment(\.colorScheme, scheme)
+            } else {
+                inner()
+            }
+        }
+    }
+}
+
+/// Match the declared or sampled page header color cleanly so toolbar contrast
+/// and surface tone follow the open page.
 struct ToolbarTint: View {
     let tab: Tab?
     let wash: SpaceLook?
+
+    static func adaptedScheme(for tab: Tab?, matchesPage: Bool) -> ColorScheme? {
+        guard matchesPage, let tab, !tab.isBlank, !tab.shy, !tab.burner,
+              let color = tab.toolbarThemeColor,
+              let srgb = color.usingColorSpace(.sRGB) else { return nil }
+        let lum = 0.2126 * srgb.redComponent + 0.7152 * srgb.greenComponent + 0.0722 * srgb.blueComponent
+        return lum < 0.52 ? .dark : .light
+    }
 
     var body: some View {
         Group {
@@ -1046,8 +1273,9 @@ struct ToolbarTint: View {
         let wash: SpaceLook?
 
         var body: some View {
-            if !tab.isBlank, !tab.loading, let color = tab.toolbarThemeColor {
-                Color(nsColor: color).opacity(0.24)
+            if !tab.isBlank, let color = tab.toolbarThemeColor {
+                Color(nsColor: color)
+                    .animation(.easeOut(duration: 0.16), value: color)
             } else {
                 SpaceWash(look: wash)
             }

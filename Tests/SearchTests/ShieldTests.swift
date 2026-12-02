@@ -158,4 +158,30 @@ final class ShieldTests: XCTestCase {
         let skipped = await ShieldLists.compileResilient(unsafe, store: store)
         XCTAssertTrue(skipped.isEmpty)
     }
+
+    func testCompileSupportsDocumentExceptionAndThirdPartySubdocument() throws {
+        let output = ShieldLists.compile(
+            texts: [
+                "||ads.example.net^",
+                "@@||checkout.example.com^$document",
+                "||frame.ads.example^$subdocument",
+            ],
+            customText: ""
+        )
+        let chunk = try XCTUnwrap(output.chunks.first)
+        let rules = try XCTUnwrap(
+            try JSONSerialization.jsonObject(with: Data(chunk.json.utf8)) as? [[String: Any]]
+        )
+
+        let docAllow = rules.first { ($0["action"] as? [String: String])?["type"] == "ignore-previous-rules" }
+        let allowTrigger = try XCTUnwrap(docAllow?["trigger"] as? [String: Any])
+        XCTAssertEqual(allowTrigger["url-filter"] as? String, "^https?://")
+        XCTAssertEqual(allowTrigger["if-domain"] as? [String], ["*checkout.example.com"])
+
+        let subframeBlock = rules.first {
+            (($0["trigger"] as? [String: Any])?["resource-type"] as? [String]) == ["document"]
+        }
+        let subframeTrigger = try XCTUnwrap(subframeBlock?["trigger"] as? [String: Any])
+        XCTAssertEqual(subframeTrigger["load-type"] as? [String], ["third-party"])
+    }
 }

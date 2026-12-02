@@ -197,7 +197,14 @@ struct Omnibox: View {
                 .contentShape(Rectangle())
                 .onTapGesture { _ = browser.lockSiteOffer() }
         }
-        rows(offers, inPanel: inPanel)
+        let primary = offers.filter { !$0.element.kind.isBottomHistory }
+        let bottom = offers.filter { $0.element.kind.isBottomHistory }
+        rows(primary, inPanel: inPanel)
+        if !primary.isEmpty, !bottom.isEmpty {
+            panelDivider
+                .padding(.vertical, 3)
+        }
+        rows(bottom, inPanel: inPanel)
         if let note = browser.switcherNote {
             Text(note)
                 .font(.system(size: 13))
@@ -264,7 +271,7 @@ struct Omnibox: View {
                 }
             }
             .padding(.horizontal, Omnibox.rowInset)
-            .padding(.vertical, offer.kind == .wikipedia ? 10 : (inPanel ? 8 : 9))
+            .padding(.vertical, (offer.kind == .wikipedia || offer.answerMeta?.artwork != nil) ? 10 : (inPanel ? 8 : 9))
             .background {
                 if picked {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
@@ -318,6 +325,16 @@ struct Omnibox: View {
                         .frame(width: 38, height: 38)
                         .background(Palette.wash, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                 }
+            } else if offer.kind == .answer, let artBytes = offer.answerMeta?.artwork, let image = NSImage(data: artBytes) {
+                Image(nsImage: image)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 38, height: 38)
+                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Palette.hairline, lineWidth: 1)
+                    )
             } else {
                 regularIcon.frame(width: 14, height: 14)
             }
@@ -395,7 +412,7 @@ struct Omnibox: View {
             case .elsewhere: return "iCloud Tabs"
             case .wikipedia: return "Wikipedia"
             case .answer:
-                if hovering || picked { return "Copy" }
+                if offer.answerMeta?.opensURL != true && (hovering || picked) { return "Copy" }
                 return offer.answerMeta?.sourceLabel ?? "Answer"
             case .search, .suggested:
                 let provider = offer.title.isEmpty || offer.title.hasPrefix("Search in ") ? nil : offer.title

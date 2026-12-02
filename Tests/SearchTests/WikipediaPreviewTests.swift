@@ -44,7 +44,27 @@ final class WikipediaPreviewTests: XCTestCase {
         XCTAssertNil(WikipediaPreview.parse(data, matching: "LeBron trade rumors"))
         let match = try XCTUnwrap(WikipediaPreview.parse(data, matching: "lebron"))
         XCTAssertEqual(match.offer.key, "LeBron James")
+        let prefixMatch = try XCTUnwrap(WikipediaPreview.parse(data, matching: "lebron jame"))
+        XCTAssertEqual(prefixMatch.offer.key, "LeBron James")
         XCTAssertEqual(match.thumbnail?.filename, "LeBron.jpg")
+
+        let mma = Data(#"""
+        {"pages":[
+          {"key":"Khabib_Nurmagomedov","title":"Khabib Nurmagomedov","description":"Russian mixed martial artist (born 1988)",
+           "excerpt":"Khabib Abdulmanapovich Nurmagomedov is a Russian former MMA fighter.",
+           "thumbnail":{"url":"//thumb.wikimedia.org/wikipedia/commons/thumb/1/1a/Khabib.jpg/60px-Khabib.jpg"}},
+          {"key":"Khabib","title":"Khabib","description":"Name list","thumbnail":null}
+        ]}
+        """#.utf8)
+        XCTAssertEqual(WikipediaPreview.parse(mma, matching: "khabib")?.offer.key, "Khabib Nurmagomedov")
+        XCTAssertEqual(WikipediaPreview.parse(mma, matching: "mma fighters")?.offer.key, "Khabib Nurmagomedov")
+
+        let ww2 = Data(#"""
+        {"pages":[
+          {"key":"World_War_II","title":"World War II","description":"Global war from 1939 to 1945"}
+        ]}
+        """#.utf8)
+        XCTAssertEqual(WikipediaPreview.parse(ww2, matching: "world war 2")?.offer.key, "World War II")
         XCTAssertNil(match.thumbnail?.url.query)
         XCTAssertNil(WikipediaPreview.Thumbnail("https://example.com/wikipedia/commons/thumb/7/7a/x.jpg/60px-x.jpg"))
         XCTAssertNil(WikipediaPreview.Thumbnail("//thumb.wikimedia.org/wikipedia/en/thumb/7/7a/x.jpg/60px-x.jpg"))

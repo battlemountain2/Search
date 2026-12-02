@@ -284,34 +284,58 @@ final class Shield: ObservableObject {
         let enabledKinds = enabledListKinds(from: prefs)
         let custom = prefs.shieldCustomFilters
         let staleCache = lastUpdated.map { Date().timeIntervalSince($0) > ShieldLists.refreshInterval } ?? true
+        let hasCachedLists = enabledKinds.contains { FileManager.default.fileExists(atPath: ShieldLists.cacheFile(for: $0).path) }
+        let shouldFetch = forceFetch || (!enabledKinds.isEmpty && (staleCache || enabledKinds.contains {
+            !FileManager.default.fileExists(atPath: ShieldLists.cacheFile(for: $0).path)
+        }))
         listUpdating = true
-        listStatus = "Updating filter lists…"
+        listStatus = (hasCachedLists && !forceFetch) ? "Loading cached filters…" : "Updating filter lists…"
 
         filterTask = Task { [weak self] in
             // WebKit store operations finish even after cancellation. Wait for
             // the old task so its cache pruning cannot race the new lookup.
             await previous?.value
             guard let self, !Task.isCancelled else { return }
-            let shouldFetch = forceFetch || (!enabledKinds.isEmpty && (staleCache || enabledKinds.contains {
-                !FileManager.default.fileExists(atPath: ShieldLists.cacheFile(for: $0).path)
-            }))
-            if shouldFetch {
-                let updated = await ShieldLists.fetchEnabled(enabledKinds)
+
+            // Activate existing disk-cached lists (or empty/custom rules when no
+            // download is needed) immediately so page loads never stall on
+            // multi-megabyte filter downloads at launch.
+            let hasCustom = !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            if !forceFetch && (hasCachedLists || hasCustom || !shouldFetch) {
+                let cachedOutput = await Task.detached(priority: .utility) {
+                    let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
+                    return ShieldLists.compile(texts: texts, customText: custom)
+                }.value
                 if Task.isCancelled { return }
-                if updated {
-                    let now = Date()
-                    Store.settings.set(now, forKey: "shield.lists.updatedAt")
-                    self.lastUpdated = now
-                }
+                await self.activateExtraChunks(cachedOutput, customText: custom)
             }
 
-            let output = await Task.detached(priority: .utility) {
-                let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
-                return ShieldLists.compile(texts: texts, customText: custom)
-            }.value
-            if Task.isCancelled { return }
+            guard shouldFetch, !Task.isCancelled else { return }
 
-            await self.activateExtraChunks(output, customText: custom)
+            if forceFetch {
+                self.listUpdating = true
+                self.listStatus = "Updating filter lists…"
+            }
+            let updated = await ShieldLists.fetchEnabled(enabledKinds)
+            if Task.isCancelled { return }
+            if updated {
+                let now = Date()
+                Store.settings.set(now, forKey: "shield.lists.updatedAt")
+                self.lastUpdated = now
+                let output = await Task.detached(priority: .utility) {
+                    let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
+                    return ShieldLists.compile(texts: texts, customText: custom)
+                }.value
+                if Task.isCancelled { return }
+                await self.activateExtraChunks(output, customText: custom)
+            } else if !hasCachedLists || forceFetch {
+                let output = await Task.detached(priority: .utility) {
+                    let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
+                    return ShieldLists.compile(texts: texts, customText: custom)
+                }.value
+                if Task.isCancelled { return }
+                await self.activateExtraChunks(output, customText: custom)
+            }
         }
     }
 

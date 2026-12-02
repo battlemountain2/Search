@@ -47,6 +47,7 @@ struct Suggestion: Identifiable, Equatable {
 
         var isCommand: Bool { if case .command = self { return true }; return false }
         var isAboveSearchField: Bool { self == .open || self == .bookmark }
+        var isBottomHistory: Bool { self == .visited || self == .searched || self == .elsewhere }
         /// A page to go to, rather than words to search for or a command.
         var isPlace: Bool {
             switch self {

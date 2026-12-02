@@ -51,8 +51,8 @@ enum ShieldLists {
     static let cachePrefix = "office-shield-ext-"
     static let maxRulesPerChunk = 45_000
     static let maxRegexLength = 240
-    static let cssBatchSize = 50
-    static let maxGenericSelectors = 1_800
+    static let cssBatchSize = 100
+    static let maxGenericSelectors = 600
     static let refreshInterval: TimeInterval = 60 * 60 * 24
 
     static var cacheFolder: URL {
@@ -73,36 +73,42 @@ enum ShieldLists {
         try? text.write(to: cacheFile(for: kind), atomically: true, encoding: .utf8)
     }
 
-    /// Downloads all enabled filter lists in the background and saves them to disk.
+    /// Downloads all enabled filter lists concurrently in the background and saves them to disk.
     static func fetchEnabled(_ kinds: [ShieldListKind]) async -> Bool {
         guard !kinds.isEmpty else { return false }
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 20
-        config.timeoutIntervalForResource = 45
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 25
         let session = URLSession(configuration: config)
-        var anyUpdated = false
 
-        for kind in kinds {
-            var combined: [String] = []
-            for url in kind.urls {
-                guard !Task.isCancelled else { return anyUpdated }
-                var request = URLRequest(url: url)
-                request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-                if let (data, response) = try? await session.data(for: request),
-                   let http = response as? HTTPURLResponse,
-                   (200..<300).contains(http.statusCode),
-                   let text = String(data: data, encoding: .utf8),
-                   !text.isEmpty {
-                    combined.append(text)
+        return await withTaskGroup(of: Bool.self) { group in
+            for kind in kinds {
+                group.addTask {
+                    var combined: [String] = []
+                    for url in kind.urls {
+                        if Task.isCancelled { return false }
+                        var request = URLRequest(url: url)
+                        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                        if let (data, response) = try? await session.data(for: request),
+                           let http = response as? HTTPURLResponse,
+                           (200..<300).contains(http.statusCode),
+                           let text = String(data: data, encoding: .utf8),
+                           !text.isEmpty {
+                            combined.append(text)
+                        }
+                    }
+                    guard !Task.isCancelled, combined.count == kind.urls.count else { return false }
+                    saveCached(combined.joined(separator: "\n"), for: kind)
+                    return true
                 }
             }
-            guard !Task.isCancelled else { return anyUpdated }
-            if combined.count == kind.urls.count {
-                saveCached(combined.joined(separator: "\n"), for: kind)
-                anyUpdated = true
+
+            var anyUpdated = false
+            for await updated in group {
+                if updated { anyUpdated = true }
             }
+            return anyUpdated
         }
-        return anyUpdated
     }
 
     // MARK: - ABP / uBO Compiler
@@ -427,6 +433,7 @@ enum ShieldLists {
             var loadType: String?
             var includeDomains: [String] = []
             var excludeDomains: [String] = []
+            var isDocumentAllowlist = false
 
             for opt in opts where !opt.isEmpty {
                 // Skip rules relying on Chromium-only / uBO-only actions.
@@ -447,6 +454,8 @@ enum ShieldLists {
                     trigger["url-filter-is-case-sensitive"] = true
                 } else if opt == "important" {
                     continue
+                } else if isException && (opt == "document" || opt == "doc") {
+                    isDocumentAllowlist = true
                 } else if opt.hasPrefix("domain=") {
                     let list = opt.dropFirst("domain=".count).split(separator: "|")
                     for rawDom in list {
@@ -465,6 +474,17 @@ enum ShieldLists {
                     // Unknown option — skip safely rather than over-blocking.
                     return nil
                 }
+            }
+
+            if isDocumentAllowlist, includeDomains.isEmpty, excludeDomains.isEmpty,
+               let docDomain = extractDocumentDomain(from: pattern) {
+                includeDomains.append("*" + docDomain)
+                trigger["url-filter"] = "^https?://"
+                dedupParts = ["allow-doc", docDomain]
+            }
+            if !isException && resourceTypes.contains("document") && loadType == nil {
+                // Scope subframe rules to third-party loads so same-origin auth/embed frames never stall.
+                loadType = "third-party"
             }
 
             if !includeDomains.isEmpty && !excludeDomains.isEmpty { return nil }
@@ -493,6 +513,20 @@ enum ShieldLists {
             rule: ["trigger": trigger, "action": action],
             dedupKey: dedupParts.joined(separator: "|")
         )
+    }
+
+    private static func extractDocumentDomain(from pattern: String) -> String? {
+        var s = pattern.trimmingCharacters(in: .whitespaces).lowercased()
+        for prefix in ["||", "|https://", "|http://", "https://", "http://", "*://"] {
+            if s.hasPrefix(prefix) {
+                s = String(s.dropFirst(prefix.count))
+                break
+            }
+        }
+        if s.hasPrefix("*.") { s = String(s.dropFirst(2)) }
+        if s.hasSuffix("^") || s.hasSuffix("/") { s = String(s.dropLast()) }
+        guard isValidWebKitDomain(s) else { return nil }
+        return s
     }
 
     private static func mapResourceType(_ opt: String) -> String? {
@@ -536,7 +570,8 @@ enum ShieldLists {
             prefix = "^"
         } else {
             while s.hasPrefix("*") { s = String(s.dropFirst()) }
-            guard s.count >= 6 || (s.count >= 5 && (s.hasPrefix("/") || s.hasPrefix("."))) else { return nil }
+            guard !s.contains("*"),
+                  s.count >= 8 || (s.count >= 6 && (s.hasPrefix("/") || s.hasPrefix("."))) else { return nil }
             prefix = "^https?://.*"
         }
 

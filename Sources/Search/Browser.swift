@@ -93,6 +93,10 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            if let id = activeID, let next = tabs.first(where: { $0.id == id }) {
+                if next.autoMuted { next.setMuted(false, auto: false) }
+                if prefs.toolbarMatchesPage { next.refreshToolbarThemeColor(retryAfter: 0) }
+            }
             resetSplitBookmarksBarIfNeeded()
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
             followPeek()
@@ -3227,11 +3231,17 @@ final class Browser: NSObject, ObservableObject {
                 return loaded.contains { $0.id == home } ? home : loaded.first?.id ?? home }()
         super.init()
         NotificationCenter.default.addObserver(forName: .searchTabStartedAudio, object: nil, queue: .main) { [weak self] note in
-            guard let self, let activeTab = note.object as? Tab else { return }
-            if self.activeID == activeTab.id && self.prefs.audioExclusivity {
-                for other in self.tabs where other.id != activeTab.id && other.noisy {
-                    other.still()
+            guard let self, let sourceTab = note.object as? Tab else { return }
+            if self.visibleTabIDs.contains(sourceTab.id) {
+                if self.activeID == sourceTab.id && self.prefs.audioExclusivity {
+                    for other in self.tabs where other.id != sourceTab.id && other.noisy {
+                        other.still()
+                    }
                 }
+            } else if self.prefs.autoMuteBackground,
+                      self.tabs.contains(where: { $0.id == sourceTab.id }),
+                      !sourceTab.muted {
+                sourceTab.setMuted(true, auto: true)
             }
         }
         let first = !Browser.booted
@@ -3756,6 +3766,20 @@ final class Browser: NSObject, ObservableObject {
             }
             .store(in: &bag)
 
+        prefs.$toolbarMatchesPage
+            .dropFirst()
+            .sink { [weak self] on in
+                DispatchQueue.main.async {
+                    guard let self else { return }
+                    if on {
+                        for tab in self.tabs where self.visibleTabIDs.contains(tab.id) {
+                            tab.refreshToolbarThemeColor(retryAfter: 0)
+                        }
+                    }
+                }
+            }
+            .store(in: &bag)
+
         // Every open page that hasn't a size of its own takes the new one.
         // Asleep, a tab has no page to resize; it takes it on waking.
         prefs.$pageZoom
@@ -3790,10 +3814,10 @@ final class Browser: NSObject, ObservableObject {
                 guard let self, !on else { return }
                 wikipediaTask?.cancel()
                 wikipediaTask = nil
-                if offers.last?.kind == .wikipedia {
-                    if picked == offers.count - 1 { picked = nil }
-                    offers.removeLast()
-                }
+                liveCardTask?.cancel()
+                liveCardTask = nil
+                offers.removeAll { $0.kind == .wikipedia || ($0.kind == .answer && $0.answerMeta?.opensURL == true) }
+                if let picked, picked >= offers.count { self.picked = nil }
             }
             .store(in: &bag)
 
@@ -8301,10 +8325,12 @@ final class Browser: NSObject, ObservableObject {
     private func guess(refreshing: Bool = false) {
         let previous = refreshing ? picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil } : nil
         let pickedByTyping = typing.pickedByTyping
-        let suggested = refreshing ? offers.filter { $0.kind == .suggested || $0.kind == .wikipedia } : []
+        let suggested = refreshing ? offers.filter { $0.kind == .suggested || $0.kind == .wikipedia || $0.kind == .answer } : []
         if !refreshing {
             wikipediaTask?.cancel()
             wikipediaTask = nil
+            liveCardTask?.cancel()
+            liveCardTask = nil
         }
         defer {
             if refreshing {
@@ -8398,6 +8424,7 @@ final class Browser: NSObject, ObservableObject {
         if !refreshing {
             askEngine()
             askWikipedia()
+            askLiveCards()
         }
     }
 
@@ -8606,11 +8633,40 @@ final class Browser: NSObject, ObservableObject {
             let wikipedia = self.offers.filter { $0.kind == .wikipedia }
             self.engineWords = (words, answer)
             let places = Set(local.map { $0.key.lowercased() })
-            self.offers = local + self.engineOffers(answer.filter { !places.contains($0.lowercased()) }) + wikipedia
+            let engines = self.engineOffers(answer.filter { !places.contains($0.lowercased()) })
+            let head = engines.first.map { [$0] } ?? []
+            let tail = Array(engines.dropFirst())
+            self.offers = local + head + wikipedia + tail
         }
     }
 
     private var wikipediaTask: Task<Void, Never>?
+    private var liveCardTask: Task<Void, Never>?
+
+    private func askLiveCards() {
+        guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
+              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil,
+              let key = LiveCards.questionKey(for: typed),
+              let fallback = searchURL(for: typed) else { return }
+        let query = typed
+        let tab = activeID
+        liveCardTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(60))
+            guard !Task.isCancelled else { return }
+            guard let card = await LiveCards.fetch(for: query, fallbackSearchURL: fallback),
+                  !Task.isCancelled, let self,
+                  self.activeID == tab,
+                  self.fieldShowing,
+                  LiveCards.questionKey(for: self.typed) == key else { return }
+            let alreadyShown = self.offers.contains { $0.kind == .answer && $0.key == card.key }
+            guard !alreadyShown else { return }
+            if let firstSearch = self.offers.firstIndex(where: { $0.kind == .search }) {
+                self.offers.insert(card, at: self.offers.index(after: firstSearch))
+            } else {
+                self.offers.append(card)
+            }
+        }
+    }
 
     func wikipediaQuestion(for typed: String) -> URL? {
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
@@ -8619,14 +8675,14 @@ final class Browser: NSObject, ObservableObject {
     }
 
     private func hasWikipediaPage(_ preview: Suggestion) -> Bool {
-        offers.contains { $0.kind.isPlace && History.identity(for: $0.url) == History.identity(for: preview.url) }
+        offers.contains { $0.kind == .open && History.identity(for: $0.url) == History.identity(for: preview.url) }
     }
 
     private func askWikipedia() {
         guard let url = wikipediaQuestion(for: typed) else { return }
         let tab = activeID
         wikipediaTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(400))
+            try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled, self?.isWaitingForWikipedia(url, tab: tab) == true else { return }
             let preview = await WikipediaPreview.fetch(url)
             guard !Task.isCancelled, let preview,
@@ -8635,14 +8691,18 @@ final class Browser: NSObject, ObservableObject {
                 if let thumbnail = preview.thumbnail { return await WikipediaPreview.fetchImage(thumbnail) }
                 return nil
             }()
-            async let loadedSummary = WikipediaPreview.fetchSummary(for: preview.offer.url)
-            let (image, summary) = await (loadedImage, loadedSummary)
+            async let loadedSummary = WikipediaPreview.fetchSummaryDetails(for: preview.offer.url)
+            var image = await loadedImage
+            let summary = await loadedSummary
+            if image == nil, let fallbackURL = summary?.thumbnailURL, !Task.isCancelled {
+                image = await WikipediaPreview.fetchArticleThumbnail(from: fallbackURL, article: preview.offer.url)
+            }
             guard !Task.isCancelled, let self, isWaitingForWikipedia(url, tab: tab),
                   let index = offers.firstIndex(where: { $0.id == preview.offer.id }) else { return }
             if let image { offers[index].previewImage = image }
-            if let summary, summary.count > offers[index].title.count {
+            if let summaryText = summary?.text, summaryText.count > offers[index].title.count {
                 let current = offers[index]
-                var updated = Suggestion(key: current.key, title: summary, url: current.url, kind: current.kind)
+                var updated = Suggestion(key: current.key, title: summaryText, url: current.url, kind: current.kind)
                 updated.previewImage = current.previewImage
                 offers[index] = updated
             }
@@ -8651,7 +8711,11 @@ final class Browser: NSObject, ObservableObject {
 
     private func showWikipedia(_ offer: Suggestion, for url: URL, tab: Tab.ID?) -> Bool {
         guard isWaitingForWikipedia(url, tab: tab), !hasWikipediaPage(offer) else { return false }
-        offers.append(offer)
+        if let firstSearch = offers.firstIndex(where: { $0.kind == .search }) {
+            offers.insert(offer, at: offers.index(after: firstSearch))
+        } else {
+            offers.append(offer)
+        }
         return true
     }
 
@@ -8922,7 +8986,7 @@ final class Browser: NSObject, ObservableObject {
         summoning = false
         if case .command(let command) = offer.kind {
             command.run(on: self)
-        } else if case .answer = offer.kind {
+        } else if case .answer = offer.kind, offer.answerMeta?.opensURL != true {
             let board = NSPasteboard.general
             board.clearContents()
             board.setString(offer.key, forType: .string)
@@ -8966,15 +9030,28 @@ final class Browser: NSObject, ObservableObject {
         guard !offers.isEmpty else { return }
         let order: [Int]
         if editingInline {
-            order = Array(offers.indices)
+            let primary = offers.indices.filter { !offers[$0].kind.isBottomHistory }
+            let bottom = offers.indices.filter { offers[$0].kind.isBottomHistory }
+            order = primary + bottom
         } else {
             let above = offers.indices.filter { offers[$0].kind.isAboveSearchField }
-            let below = offers.indices.filter { !offers[$0].kind.isAboveSearchField }
-            order = above + below
+            let belowPrimary = offers.indices.filter { !offers[$0].kind.isAboveSearchField && !offers[$0].kind.isBottomHistory }
+            let belowHistory = offers.indices.filter { offers[$0].kind.isBottomHistory }
+            order = above + belowPrimary + belowHistory
         }
         // A tab picked by what was typed, let go of: its address goes from
         // the grey ending too, so Return opens what was typed.
-        if typing.pickedByTyping, picked == 0, step < 0 { ending = nil }
+        if typing.pickedByTyping, picked != nil {
+            if step < 0 {
+                ending = nil
+                picked = nil
+                return
+            }
+            if step > 0, picked == order.last {
+                picked = order.first(where: { !offers[$0].kind.isBottomHistory }) ?? order.first
+                return
+            }
+        }
         switch picked {
         case nil:
             if !summoning, siteChip == nil, !prefs.returnTakesTop, !(launching && prefs.arcTabPopup),
@@ -9716,6 +9793,21 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // the opener's store, but a private tab of its own, as the bookmarks
         // bar's Open in Private Tab makes one. No opener: nothing of this
         // page's reaches it.
+        if (webView as? PageView)?.takePeek() == true {
+            if let url = action.request.url {
+                DispatchQueue.main.async { [weak self] in self?.peek(url, from: opener) }
+            }
+            return nil
+        }
+        if let requestedAppURL = (webView as? PageView)?.takeWebApp() {
+            if let url = action.request.url {
+                let targetAppURL = url.host().flatMap(PWAInstaller.installedAppURL(forHost:)) ?? requestedAppURL
+                DispatchQueue.main.async { [weak self] in
+                    PWAInstaller.launch(url: url, appURL: targetAppURL, browser: self)
+                }
+            }
+            return nil
+        }
         if (webView as? PageView)?.takePrivate() == true {
             if let url = action.request.url {
                 DispatchQueue.main.async { [weak self] in self?.openShy(url) }
@@ -10543,7 +10635,15 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         guard events & PageView.firstFrame != 0 else { return }
         (webView as? PageView)?.showFirstFrame()
         // Dark pages: a page's first frame is what it looks like.
-        if let tab = tab(for: webView) { duskLook(tab) }
+        if let tab = tab(for: webView) {
+            duskLook(tab)
+            // Keep first-frame toolbar tint synchronous from WebKit metadata;
+            // defer the offscreen top-strip snapshot until didFinish so page load
+            // does not stall taking an extra GPU readback mid-render.
+            if prefs.toolbarMatchesPage {
+                tab.applyToolbarThemeColorHint()
+            }
+        }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
@@ -10555,6 +10655,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // And again once it has all come in, for a page that drew its look
         // late, or never had a first frame to say so.
         duskLook(tab)
+        if prefs.toolbarMatchesPage { tab.refreshToolbarThemeColor(retryAfter: 0.15) }
         PWA.detect(for: tab)
         // The find bar still open over a page that has just come in: look
         // for the same words on it.

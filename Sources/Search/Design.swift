@@ -716,6 +716,7 @@ enum RowGround {
 /// page unify into one clean card.
 struct CardHead<Tint: View>: View {
     let scale: CGFloat
+    var seamless = false
     @ViewBuilder var tint: () -> Tint
 
     var body: some View {
@@ -729,6 +730,14 @@ struct CardHead<Tint: View>: View {
                 shape
                     .strokeBorder(Color.primary.opacity(CardEdge.edge), lineWidth: line)
                     .mask(alignment: .top) { Rectangle().padding(.bottom, line) }
+            }
+            .overlay(alignment: .bottom) {
+                if !seamless {
+                    Rectangle()
+                        .fill(Color.primary.opacity(0.06))
+                        .frame(height: line)
+                        .padding(.horizontal, line)
+                }
             }
             .allowsHitTesting(false)
     }

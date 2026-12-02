@@ -104,9 +104,10 @@ enum ShieldScriptlets {
 
           function sweep() {
             if (isTwitter) {
-              var tweets = document.querySelectorAll('article[data-testid="tweet"]');
+              var tweets = document.querySelectorAll('article[data-testid="tweet"]:not([data-search-clean])');
               for (var i = 0; i < tweets.length; i++) {
                 var t = tweets[i];
+                t.setAttribute('data-search-clean', '1');
                 var spans = t.querySelectorAll('div[dir="ltr"] > span');
                 for (var j = 0; j < spans.length; j++) {
                   var txt = (spans[j].textContent || '').trim();
@@ -117,9 +118,10 @@ enum ShieldScriptlets {
                 }
               }
             } else if (isLinkedIn) {
-              var posts = document.querySelectorAll('.feed-shared-update-v2, div[data-urn^="urn:li:activity:"]');
+              var posts = document.querySelectorAll('.feed-shared-update-v2:not([data-search-clean]), div[data-urn^="urn:li:activity:"]:not([data-search-clean])');
               for (var k = 0; k < posts.length; k++) {
                 var p = posts[k];
+                p.setAttribute('data-search-clean', '1');
                 var meta = p.querySelectorAll('.update-components-actor__sub-description, span[aria-hidden="true"]');
                 for (var m = 0; m < meta.length; m++) {
                   if ((meta[m].textContent || '').trim() === 'Promoted') {
@@ -129,8 +131,11 @@ enum ShieldScriptlets {
                 }
               }
             } else if (isReddit) {
-              var ads = document.querySelectorAll('shreddit-ad-post, shreddit-comments-page-ad, shreddit-sidebar-ad, [data-before-content="advertisement"]');
-              for (var r = 0; r < ads.length; r++) hide(ads[r]);
+              var ads = document.querySelectorAll('shreddit-ad-post:not([data-search-clean]), shreddit-comments-page-ad:not([data-search-clean]), shreddit-sidebar-ad:not([data-search-clean]), [data-before-content="advertisement"]:not([data-search-clean])');
+              for (var r = 0; r < ads.length; r++) {
+                ads[r].setAttribute('data-search-clean', '1');
+                hide(ads[r]);
+              }
             }
           }
 
@@ -138,7 +143,7 @@ enum ShieldScriptlets {
           var timer = null;
           var obs = new MutationObserver(function () {
             if (timer) return;
-            timer = setTimeout(function () { timer = null; sweep(); }, 250);
+            timer = setTimeout(function () { timer = null; sweep(); }, 350);
           });
           if (document.body) obs.observe(document.body, { childList: true, subtree: true });
         })();
