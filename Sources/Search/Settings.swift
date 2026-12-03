@@ -670,6 +670,7 @@ struct SettingsPanel: View {
                         set: { on in withAnimation(Motion.glide) { prefs.cards = on } }
                      ))
         case "layout.cardsFullScreen": Switch(on: $prefs.cardsInFullScreen)
+        case "sidebar.floating": Switch(on: $prefs.floatingColumn)
         case "zen.borderless": Switch(on: $prefs.zenBorderless)
         case "address.shown": Switch(on: $prefs.addressLine)
         case "scrollbars.fade": Switch(on: $prefs.scrollbarsFade)
@@ -792,6 +793,7 @@ struct SettingsPanel: View {
             ))
         case "tabs.clickAddressOnly": Switch(on: $prefs.tabClickAddressOnly)
         case "tabs.clickKeepsName": Switch(on: $prefs.tabClickKeepsName)
+        case "tabs.clearKeepsFront": Switch(on: $prefs.clearKeepsFront)
         case "note.groups", "note.awake": Always()
         default: EmptyView()
         }
@@ -822,6 +824,7 @@ struct SettingsPanel: View {
             .fixedSize()
         case "search.suggest": Switch(on: $prefs.engineSuggests)
         case "search.wikipedia": Switch(on: $prefs.wikipediaPreviews)
+        case "search.glass": Switch(on: $prefs.searchGlass)
         case "copy.autoClean": Switch(on: $prefs.autoCleanUrl)
         case "field.top": Switch(on: $prefs.returnTakesTop)
         case "search.keywords":

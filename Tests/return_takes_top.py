@@ -1,10 +1,9 @@
 #!/usr/bin/env python3
 """Settings › Browsing › Return takes the top suggestion (#1556): with it on,
-the place on top of the address field's list is picked as you type, so
-Return goes to it instead of searching for the words, as in Arc's command
-bar. Off, as it ships, nothing is picked and Return searches. The field
-keeps what was typed; ↑ lets go of the row, and Return then searches; ↓
-still walks the list. An address typed out goes where it says.
+the primary search row is picked as you type. Local results stay below web
+results. Off, nothing is picked and Return searches the typed words. The field
+keeps what was typed, Up clears an automatic pick, Down walks visual order,
+and an address typed out goes where it says.
 
 Build first (`./build.sh` or `./build.sh debug`), then
 `python3 Tests/return_takes_top.py`. It uses the split suite's harness:
@@ -43,7 +42,7 @@ def go():
 def world(on):
     """Been to the page once, in a tab of its own (bench tabs leave no
     history), then a new tab to type in."""
-    sv.setup(**{"field.top": on})
+    sv.setup(**{"field.top": on, "search.wikipedia": False})
     sv.launch()
     sv.cmd({"do": "ui", "show": f"{sv.BASE}/{PAGE}"})
     time.sleep(1.5)
@@ -55,12 +54,14 @@ def main():
     try:
         world(False)
         s = type_in(WORDS)
-        top = s["offers"][0] if s["offers"] else ["", "", ""]
-        t.ok("off, as it ships: the page is listed on top", top[1] in ("open", "visited") and top[2].endswith(PAGE), s["offers"])
+        ordered = [s["offers"][i] for i in s["displayOrder"]]
+        t.ok("web search appears above the matching local page",
+             ordered[0][1] == "search" and ordered[-1][1] in ("open", "visited")
+             and ordered[-1][2].endswith(PAGE), ordered)
         t.ok("and nothing is picked", s["picked"] == -1, s["picked"])
         up = sv.cmd({"do": "suggest", "action": "walk", "step": -1})
-        t.ok("Up starts on a local result", up["picked"] == 0, up["offers"])
-        sv.cmd({"do": "suggest", "action": "walk", "step": -1})
+        t.ok("Up starts on a local result", up["offers"][up["picked"]][1] in ("open", "visited"), up["offers"])
+        type_in(WORDS)
         down = sv.cmd({"do": "suggest", "action": "walk", "step": 1})
         t.ok("Down starts on a search result", down["offers"][down["picked"]][1] in ("search", "suggested"), down["offers"])
         sv.cmd({"do": "suggest", "action": "esc"})
@@ -96,10 +97,11 @@ def main():
 
         world(True)
         s = type_in(WORDS)
-        t.ok("on: the top place is picked as you type", s["picked"] == 0 and s["offers"][0][2].endswith(PAGE), (s["picked"], s["offers"][:1]))
+        t.ok("on: the search row is picked as you type",
+             s["picked"] >= 0 and s["offers"][s["picked"]][1] == "search", (s["picked"], s["offers"]))
         t.ok("and the field keeps what was typed", s["completed"] == WORDS, s["completed"])
         s = go()
-        t.ok("Return goes to the page", s["address"].endswith(PAGE), s["address"])
+        t.ok("Return goes to the search engine", not s["address"].endswith(PAGE), s["address"])
 
         cmd_t()
         type_in(WORDS)
@@ -109,9 +111,10 @@ def main():
         t.ok("then Return searches the words", not s["address"].endswith(PAGE), s["address"])
 
         cmd_t()
-        type_in(WORDS)
+        before = type_in(WORDS)
+        order = before["displayOrder"]
         s = sv.cmd({"do": "suggest", "action": "walk", "step": 1})
-        t.ok("↓ still walks the list", s["picked"] == 1, s["picked"])
+        t.ok("Down walks the visual list", s["picked"] == order[order.index(before["picked"]) + 1], s["picked"])
         sv.cmd({"do": "suggest", "action": "esc"})
         time.sleep(0.4)
 

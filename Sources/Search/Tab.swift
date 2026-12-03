@@ -341,10 +341,11 @@ final class Tab: ObservableObject, Identifiable {
     /// cost more than everything else done at a link followed.
     private(set) var contentController: WKUserContentController?
 
-    /// Synchronous first-frame toolbar tint update from WebKit metadata without
-    /// triggering an offscreen GPU snapshot during page load.
+    /// Synchronous first-frame toolbar tint update from explicit WebKit
+    /// `themeColor` metadata without prematurely painting system canvas grey
+    /// before the top-strip pixel sample runs.
     func applyToolbarThemeColorHint() {
-        guard let color = built?.themeColor ?? built?.underPageBackgroundColor else { return }
+        guard let color = built?.themeColor, color.alphaComponent > 0.85 else { return }
         if toolbarThemeColor != color { toolbarThemeColor = color }
     }
     private var configuration: WKWebViewConfiguration
@@ -886,16 +887,31 @@ final class Tab: ObservableObject, Identifiable {
     @Published var pwa: PWAInfo? = nil
     @Published private(set) var toolbarThemeColor: NSColor?
     private var lastColorSampleAt: TimeInterval = 0
+    private var toolbarColorTicket = 0
+    private var lastColorScrollY: Double = 0
+    private var scrollColorWork: DispatchWorkItem?
+
+    /// Debounced entry point for SPA transitions, theme changes, fullscreen exit,
+    /// Dusk toggles, and scroll settles so integrated toolbars stay in sync live.
+    func scheduleToolbarThemeRefresh(after delay: TimeInterval = 0.16, followUp: TimeInterval = 0) {
+        guard !isBlank, !asleep, built != nil, Shared.prefs.toolbarMatchesPage else { return }
+        toolbarColorTicket &+= 1
+        let ticket = toolbarColorTicket
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self, ticket == self.toolbarColorTicket else { return }
+            self.refreshToolbarThemeColor(retryAfter: followUp, force: true)
+        }
+    }
 
     /// Samples the top-edge background color of the rendered page so `Match Page Color`
     /// adapts even when sites do not declare `<meta name="theme-color">`.
-    func refreshToolbarThemeColor(retryAfter settleDelay: TimeInterval = 0) {
+    func refreshToolbarThemeColor(retryAfter settleDelay: TimeInterval = 0, force: Bool = false) {
         guard !isBlank, !asleep, let web = built, Shared.prefs.toolbarMatchesPage else {
             if isBlank && toolbarThemeColor != nil { toolbarThemeColor = nil }
             return
         }
         let now = ProcessInfo.processInfo.systemUptime
-        if settleDelay == 0, now - lastColorSampleAt < 0.08, toolbarThemeColor != nil { return }
+        if !force, settleDelay == 0, now - lastColorSampleAt < 0.08, toolbarThemeColor != nil { return }
         lastColorSampleAt = now
 
         if let explicit = web.themeColor, explicit.alphaComponent > 0.85, toolbarThemeColor == nil {
@@ -916,7 +932,11 @@ final class Tab: ObservableObject, Identifiable {
         config.snapshotWidth = 128
         web.takeSnapshot(with: config) { [weak self, weak web] image, _ in
             MainActor.assumeIsolated {
-                guard let self, let web, self.built === web, web.url == targetURL, !self.isBlank else { return }
+                guard let self, let web, self.built === web, !self.isBlank else { return }
+                if web.url != targetURL {
+                    self.scheduleToolbarThemeRefresh(after: 0.14)
+                    return
+                }
                 let sampled = Self.dominantTopStripColor(from: image)
                 let fallback = web.themeColor ?? web.underPageBackgroundColor
                 let resolved = sampled ?? fallback
@@ -926,7 +946,7 @@ final class Tab: ObservableObject, Identifiable {
                 if settleDelay > 0 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self, weak web] in
                         guard let self, let web, self.built === web, web.url == targetURL else { return }
-                        self.refreshToolbarThemeColor(retryAfter: 0)
+                        self.refreshToolbarThemeColor(retryAfter: 0, force: true)
                     }
                 }
             }
@@ -1386,11 +1406,9 @@ final class Tab: ObservableObject, Identifiable {
                     }
                     if moved {
                         self.adoptIcon()
-                        if Shared.prefs.toolbarMatchesPage {
-                            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18) { [weak self] in
-                                self?.refreshToolbarThemeColor(retryAfter: 0)
-                            }
-                        }
+                    }
+                    if Shared.prefs.toolbarMatchesPage {
+                        self.scheduleToolbarThemeRefresh(after: 0.16, followUp: 0.65)
                     }
                     // A darkened page that moved to another address of its
                     // own is watched again for a while (see Dusk.swift).
@@ -1419,18 +1437,28 @@ final class Tab: ObservableObject, Identifiable {
                     guard let self, let state = self.built?.fullscreenState else { return }
                     let on = state == .enteringFullscreen || state == .inFullscreen
                     if self.immersed != on { self.immersed = on }
-                    // Home behind another tab: its stage puts it away.
-                    if state == .notInFullscreen { self.built?.superview?.needsLayout = true }
+                    // Home behind another tab: only request stage relayout when bounds differ.
+                    if state == .notInFullscreen {
+                        if let web = self.built, let superview = web.superview, web.frame != superview.bounds {
+                            superview.needsLayout = true
+                        }
+                        if Shared.prefs.toolbarMatchesPage {
+                            self.scheduleToolbarThemeRefresh(after: 0.25)
+                        }
+                    }
                 }
             },
             web.observe(\.themeColor, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     let color = self.built?.themeColor
-                    if let color {
+                    if Shared.prefs.toolbarMatchesPage {
+                        if let color, self.toolbarThemeColor == nil {
+                            self.toolbarThemeColor = color
+                        }
+                        self.scheduleToolbarThemeRefresh(after: 0.18)
+                    } else if let color {
                         if self.toolbarThemeColor != color { self.toolbarThemeColor = color }
-                    } else if Shared.prefs.toolbarMatchesPage {
-                        self.refreshToolbarThemeColor(retryAfter: 0)
                     } else if self.toolbarThemeColor != nil {
                         self.toolbarThemeColor = nil
                     }
@@ -1896,6 +1924,16 @@ final class Tab: ObservableObject, Identifiable {
         // core on the thread WebKit needs to put the scrolled page on screen.
         let fraction = ceiling > 0 ? (min(1, max(0, y / ceiling)) * 100).rounded() / 100 : 0
         if fraction != reading { reading = fraction }
+        if Shared.prefs.toolbarMatchesPage, !isBlank, !asleep, built != nil,
+           abs(y - lastColorScrollY) >= 48 || (y <= 4 && lastColorScrollY > 4) {
+            lastColorScrollY = y
+            scrollColorWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.refreshToolbarThemeColor(retryAfter: 0, force: true)
+            }
+            scrollColorWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+        }
     }
 
     func go(to url: URL) {
@@ -2688,7 +2726,9 @@ final class Tab: ObservableObject, Identifiable {
         web.setMicrophoneCaptureState(.none) {}
         web.navigationDelegate = nil
         web.uiDelegate = nil
+        SecureInput.resign(web)
         web.removeFromSuperview()
+        SecureInput.scheduleRelease()
     }
 }
 

@@ -19,6 +19,7 @@ struct Suggestion: Identifiable, Equatable {
     var switchesToTab = false
     var previewImage: WikipediaPreview.ImageCredit?
     var answerMeta: QuickAnswer.Meta?
+    var suggestionDetail: String?
 
     enum Kind: Equatable {
         /// A page that is open right now.
@@ -46,8 +47,23 @@ struct Suggestion: Identifiable, Equatable {
         case command(AddressCommand)
 
         var isCommand: Bool { if case .command = self { return true }; return false }
-        var isAboveSearchField: Bool { self == .open || self == .bookmark }
-        var isBottomHistory: Bool { self == .visited || self == .searched || self == .elsewhere }
+        var isLocalResult: Bool {
+            switch self {
+            case .open, .bookmark, .visited, .searched, .elsewhere: return true
+            default: return false
+            }
+        }
+
+        var panelRank: Int {
+            switch self {
+            case .wikipedia, .answer: return 0
+            case .search, .suggested, .known, .command: return 1
+            case .open: return 2
+            case .bookmark: return 3
+            case .visited, .searched: return 4
+            case .elsewhere: return 5
+            }
+        }
         /// A page to go to, rather than words to search for or a command.
         var isPlace: Bool {
             switch self {

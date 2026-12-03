@@ -63,14 +63,68 @@ enum ShieldLists {
         cacheFolder.appendingPathComponent("\(kind.rawValue).txt")
     }
 
-    static func readCached(for kind: ShieldListKind) -> String? {
-        try? String(contentsOf: cacheFile(for: kind), encoding: .utf8)
-    }
-
     static func saveCached(_ text: String, for kind: ShieldListKind) {
         let folder = cacheFolder
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try? text.write(to: cacheFile(for: kind), atomically: true, encoding: .utf8)
+    }
+
+    struct PackManifest: Codable {
+        struct Pack: Codable {
+            let identifier: String
+            let count: Int
+        }
+
+        let fingerprint: String
+        let packs: [Pack]
+    }
+
+    struct CachedInput {
+        let fingerprint: String
+        let lists: [Data]
+        let custom: String
+
+        func compile() -> CompiledOutput {
+            ShieldLists.compile(texts: lists.compactMap { String(data: $0, encoding: .utf8) }, customText: custom)
+        }
+    }
+
+    // Bump this version when the compiler changes its rule output.
+    private static let compilerVersion = "1"
+
+    static func cachedInput(_ kinds: [ShieldListKind], custom: String) -> CachedInput {
+        var fields = [compilerVersion]
+        var lists: [Data] = []
+        for kind in kinds {
+            let data = try? Data(contentsOf: cacheFile(for: kind))
+            let digest = data.map { hexDigest($0) } ?? "missing"
+            fields.append("\(kind.rawValue):\(digest)")
+            if let data { lists.append(data) }
+        }
+        fields.append(hexDigest(Data(custom.utf8)))
+        return CachedInput(fingerprint: hexDigest(Data(fields.joined(separator: "\n").utf8)), lists: lists, custom: custom)
+    }
+
+    private static func hexDigest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
+    private static var packManifestFile: URL {
+        cacheFolder.appendingPathComponent(cachePrefix + "manifest.json")
+    }
+
+    static func packManifest(for fingerprint: String) -> PackManifest? {
+        guard let data = try? Data(contentsOf: packManifestFile),
+              let manifest = try? JSONDecoder().decode(PackManifest.self, from: data),
+              manifest.fingerprint == fingerprint,
+              manifest.packs.allSatisfy({ $0.identifier.hasPrefix(cachePrefix) && $0.count > 0 }) else { return nil }
+        return manifest
+    }
+
+    static func savePackManifest(_ manifest: PackManifest) {
+        guard let data = try? JSONEncoder().encode(manifest) else { return }
+        try? FileManager.default.createDirectory(at: cacheFolder, withIntermediateDirectories: true)
+        try? data.write(to: packManifestFile, options: .atomic)
     }
 
     /// Downloads all enabled filter lists concurrently in the background and saves them to disk.

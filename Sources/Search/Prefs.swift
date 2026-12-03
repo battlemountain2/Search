@@ -368,6 +368,12 @@ final class Preferences: ObservableObject {
     @Published var cardsInFullScreen: Bool {
         didSet { store.set(cardsInFullScreen, forKey: "layout.cardsFullScreen") }
     }
+    /// In edge-to-edge mode (`cards == false`), keeps the hidden or folded
+    /// vertical sidebar floating as a rounded card over the page (#1952).
+    /// Off unless turned on.
+    @Published var floatingColumn: Bool {
+        didSet { store.set(floatingColumn, forKey: "sidebar.floating") }
+    }
     /// The page's address always in sight (see AddressLine.swift).
     @Published var addressLine: Bool {
         didSet { store.set(addressLine, forKey: "address.shown") }
@@ -607,6 +613,9 @@ final class Preferences: ObservableObject {
     @Published var wikipediaPreviews: Bool {
         didSet { store.set(wikipediaPreviews, forKey: "search.wikipedia") }
     }
+    @Published var searchGlass: Bool {
+        didSet { store.set(searchGlass, forKey: "search.glass") }
+    }
     /// Numbers beside tabs while Command is held. Off unless asked for.
     @Published var showsTabShortcuts: Bool {
         didSet { store.set(showsTabShortcuts, forKey: "tabs.shortcuts") }
@@ -644,6 +653,11 @@ final class Preferences: ObservableObject {
     /// turned on (idea 1076).
     @Published var tabClickKeepsName: Bool {
         didSet { store.set(tabClickKeepsName, forKey: "tabs.clickKeepsName") }
+    }
+    /// Clear over the loose tabs leaves the one on screen at the first click
+    /// and takes it at the second (#1976). Off unless turned on.
+    @Published var clearKeepsFront: Bool {
+        didSet { store.set(clearKeepsFront, forKey: "tabs.clearKeepsFront") }
     }
     /// The ad blocker. On unless turned off; there is nothing else to it.
     @Published var shielded: Bool {
@@ -1512,6 +1526,7 @@ final class Preferences: ObservableObject {
         sideWidth = min(Metrics.sideMax, max(Metrics.sideMin, CGFloat(width)))
         cards = store.object(forKey: "layout.cards") as? Bool ?? true
         cardsInFullScreen = store.bool(forKey: "layout.cardsFullScreen")
+        floatingColumn = store.bool(forKey: "sidebar.floating")
         addressLine = store.bool(forKey: "address.shown")
         let fades = store.bool(forKey: "scrollbars.fade")
         scrollbarsFade = fades
@@ -1567,6 +1582,7 @@ final class Preferences: ObservableObject {
         confirmsQuit = store.bool(forKey: Preferences.confirmQuitKey)
         engineSuggests = store.bool(forKey: "search.suggest")
         wikipediaPreviews = store.object(forKey: "search.wikipedia") as? Bool ?? true
+        searchGlass = store.object(forKey: "search.glass") as? Bool ?? true
         siteNotifications = store.object(forKey: "notifications.ask") as? Bool ?? true
         showsTabShortcuts = store.bool(forKey: "tabs.shortcuts")
         showsReading = store.bool(forKey: "tabs.reading")
@@ -1578,6 +1594,7 @@ final class Preferences: ObservableObject {
         showsAddress = store.object(forKey: "tabs.address") as? Bool ?? true
         tabClickAddressOnly = store.bool(forKey: "tabs.clickAddressOnly")
         tabClickKeepsName = store.bool(forKey: "tabs.clickKeepsName")
+        clearKeepsFront = store.bool(forKey: "tabs.clearKeepsFront")
         shielded = store.object(forKey: "shield") as? Bool ?? true
         shieldEnhanced = store.object(forKey: "shield.enhanced") as? Bool ?? true
         shieldScriptlets = store.object(forKey: "shield.scriptlets") as? Bool ?? true
@@ -1871,6 +1888,7 @@ final class Preferences: ObservableObject {
             .flatMap { Preferences.sidePanelWidths.contains($0) ? $0 : nil }, or: 380)
         take(\.cards, "layout.cards", store.object(forKey: "layout.cards") as? Bool, or: true)
         take(\.cardsInFullScreen, store.bool(forKey: "layout.cardsFullScreen"))
+        take(\.floatingColumn, store.bool(forKey: "sidebar.floating"))
         take(\.addressLine, store.bool(forKey: "address.shown"))
         take(\.scrollbarsFade, store.bool(forKey: "scrollbars.fade"))
         take(\.addressWidth, "address.width", store.string(forKey: "address.width").flatMap(AddressWidth.init), or: .small)
@@ -1878,6 +1896,7 @@ final class Preferences: ObservableObject {
         take(\.glassGrain, "window.glass.grain", (store.object(forKey: "window.glass.grain") as? Double).map { min(1, max(0, $0)) }, or: 0.2)
         take(\.glassClear, "window.glass.clear", (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) }, or: 0.5)
         take(\.glassStyle, "window.glass.style", store.string(forKey: "window.glass.style").flatMap(GlassStyle.init), or: .frosted)
+        take(\.searchGlass, "search.glass", store.object(forKey: "search.glass") as? Bool, or: true)
         take(\.liquidTabs, store.bool(forKey: "tabs.liquid"))
         take(\.bounces, store.bool(forKey: "pages.bounce"))
         Swipe.bounces = bounces
@@ -1885,6 +1904,7 @@ final class Preferences: ObservableObject {
         take(\.tabsGive, store.bool(forKey: "tabs.give"))
         take(\.tabClickAddressOnly, store.bool(forKey: "tabs.clickAddressOnly"))
         take(\.tabClickKeepsName, store.bool(forKey: "tabs.clickKeepsName"))
+        take(\.clearKeepsFront, store.bool(forKey: "tabs.clearKeepsFront"))
         take(\.instantMotion, store.bool(forKey: Motion.instantKey))
         take(\.showsTabShortcuts, store.bool(forKey: "tabs.shortcuts"))
         take(\.spacesOnCommand, store.bool(forKey: Preferences.spacesOnCommandKey))

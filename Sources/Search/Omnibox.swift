@@ -5,7 +5,23 @@ import AppKit
 /// the field and its list watch it, and nothing else has to.
 @MainActor
 final class FieldState: ObservableObject {
-    @Published var typed = ""
+    @Published var typed = "" {
+        didSet {
+            if typed != oldValue { copiedOffer = nil }
+        }
+    }
+    @Published private(set) var copiedOffer: String?
+    private var copyFeedback: Task<Void, Never>?
+
+    func showCopied(_ offer: Suggestion) {
+        copyFeedback?.cancel()
+        copiedOffer = offer.id
+        copyFeedback = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(1150))
+            guard !Task.isCancelled else { return }
+            self?.copiedOffer = nil
+        }
+    }
     @Published var offers: [Suggestion] = []
     @Published var ending: String?
     @Published var picked: Int?
@@ -28,13 +44,23 @@ struct Omnibox: View {
 
     /// The input's height stays fixed as the panel grows around it.
     private static let fieldHeight: CGFloat = 48
+
+    static func floatingFieldTop(in height: CGFloat, fitted: Bool = false, high: Bool = false) -> CGFloat {
+        if high { return max(0, height * 0.24) }
+        if fitted { return max(0, (height - fieldHeight) / 2 - 30) }
+        return max(0, min(height * 0.32, (height - fieldHeight) / 2 - 18))
+    }
     private static let panelTypeSize: CGFloat = 14
     private static let sectionInset: CGFloat = 6
     private static let rowInset: CGFloat = 12
+    fileprivate static let iconTileSize: CGFloat = 26
+    fileprivate static let iconTile = RoundedRectangle(cornerRadius: 6, style: .continuous)
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
 
     @State private var shake: CGFloat = 0
     @State private var refused = false
+    @State private var measuredResultsHeight: CGFloat?
 
     /// Sized to a pane of a split rather than to the window.
     var fitted = false
@@ -68,8 +94,7 @@ struct Omnibox: View {
                 GeometryReader { geometry in
                     let size = geometry.size
                     let width = max(0, min(Metrics.fieldWidth, size.width - 28))
-                    let preferred = high ? size.height * 0.24 : (size.height - Self.fieldHeight) / 2 - 30
-                    let y = max(0, preferred)
+                    let y = Self.floatingFieldTop(in: size.height, fitted: fitted, high: high)
                     content(width: width, inputTop: y, spaceBelow: size.height - y - Self.fieldHeight)
                 }
             }
@@ -83,36 +108,34 @@ struct Omnibox: View {
             if showing {
                 if over {
                     Rectangle()
-                        .fill(Palette.ground.opacity(browser.prefs.fieldHidesPage ? 1 : 0.74))
+                        .fill(Palette.ground.opacity(browser.prefs.fieldHidesPage ? 1 : 0.06))
                         .ignoresSafeArea(.all, edges: fitted ? [] : .all)
                         .onTapGesture { browser.dismiss() }
                         .transition(.opacity)
                 }
 
-                let indexed = Array(browser.offers.enumerated())
-                let local = indexed.filter { $0.element.kind.isAboveSearchField }
-                let regular = indexed.filter { !$0.element.kind.isAboveSearchField }
-                let hasRegular = !regular.isEmpty || browser.siteOffer != nil || browser.switcherNote != nil
-                SearchPanelLayout(width: width, inputTop: inputTop) {
-                    panelSurface(expanded: !local.isEmpty || hasRegular)
-                    VStack(spacing: 0) {
-                        if !local.isEmpty {
-                            resultSection(height: inputTop) { rows(local, inPanel: true) }
-                            panelDivider
+                let indexed = browser.presentedOffers
+                let hasResults = !indexed.isEmpty || browser.siteOffer != nil || browser.switcherNote != nil
+                VStack(spacing: 8) {
+                    field.background { glassSurface(input: true) }
+                    if hasResults {
+                        resultSection(height: spaceBelow, estimated: CGFloat(max(1, indexed.count)) * 36 + 12) {
+                            regularRows(indexed, inPanel: true)
                         }
-                    }
-                    field
-                    VStack(spacing: 0) {
-                        if hasRegular {
-                            panelDivider
-                            resultSection(height: spaceBelow) { regularRows(regular, inPanel: true) }
-                        }
+                            .background { glassSurface(input: false) }
+                            .transition(.opacity)
                     }
                 }
+                .frame(width: width)
+                .padding(.top, inputTop)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .environment(\.colorScheme, .dark)
                 .modifier(Shake(travel: shake))
                 .transition(.opacity)
-                .animation(Motion.quick, value: local.count)
-                .animation(Motion.quick, value: regular.count + (hasRegular ? 1 : 0))
+                .animation(Motion.quick, value: hasResults)
+                .onChange(of: hasResults) { _, hasResults in
+                    if !hasResults { measuredResultsHeight = nil }
+                }
                 .onAppear {
                     shake = 0
                     refused = false
@@ -131,19 +154,52 @@ struct Omnibox: View {
         .animation(showing ? Motion.settle : Motion.quick, value: showing)
     }
 
-    private func panelSurface(expanded: Bool) -> some View {
-        RoundedRectangle(cornerRadius: 14, style: .continuous)
-            .fill(Palette.ground)
-            .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(refused ? Color.red.opacity(0.35) : Palette.hairline, lineWidth: 1)
+    private var glassTint: Color {
+        if let tab = browser.active, !tab.shy, !tab.burner,
+           let sampled = tab.toolbarThemeColor?.usingColorSpace(.deviceRGB),
+           sampled.saturationComponent > 0.13 {
+            return Color(hue: sampled.hueComponent,
+                         saturation: min(0.46, sampled.saturationComponent),
+                         brightness: 0.18)
+        }
+        return Color(red: 0.055, green: 0.072, blue: 0.095)
+    }
+
+    private func glassSurface(input: Bool) -> some View {
+        let shape = RoundedRectangle(cornerRadius: input ? 22 : 20, style: .continuous)
+        let dark = Color(red: 0.075, green: 0.08, blue: 0.095)
+        let opaque = reduceTransparency || !browser.prefs.searchGlass
+        return Group {
+            if opaque {
+                shape.fill(dark)
+            } else if #available(macOS 26, *) {
+                shape.fill(.clear)
+                    .glassEffect(.clear, in: shape)
+                    .overlay { shape.fill(glassTint.opacity(input ? 0.34 : 0.40)) }
+            } else {
+                shape.fill(.ultraThinMaterial)
+                    .overlay { shape.fill(glassTint.opacity(input ? 0.34 : 0.40)) }
             }
-            .background {
-                if !expanded { UnlessThemed(over: over) { Breath() } }
+        }
+        .overlay {
+            if !opaque {
+                shape.fill(.linearGradient(
+                    colors: [.black.opacity(input ? 0.12 : 0.22), .black.opacity(input ? 0.18 : 0.27),
+                             .black.opacity(input ? 0.25 : 0.34)],
+                    startPoint: .topLeading, endPoint: .bottomTrailing
+                ))
+            } else {
+                shape.strokeBorder(Palette.hairline, lineWidth: 1 / max(displayScale, 1))
             }
-            .shadow(color: .black.opacity(0.09), radius: 16, y: 5)
-            .allowsHitTesting(false)
-            .accessibilityHidden(true)
+        }
+        .overlay {
+            if input && refused {
+                shape.strokeBorder(.red.opacity(0.70), lineWidth: 1 / max(displayScale, 1))
+            }
+        }
+        .shadow(color: .black.opacity(input ? 0.24 : 0.33), radius: input ? 14 : 26, y: input ? 6 : 11)
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 
     private var panelDivider: some View {
@@ -153,13 +209,22 @@ struct Omnibox: View {
             .accessibilityHidden(true)
     }
 
-    private func resultSection<Content: View>(height: CGFloat, @ViewBuilder content: () -> Content) -> some View {
-        let section = VStack(spacing: 0, content: content).padding(Self.sectionInset)
-        return ViewThatFits(in: .vertical) {
-            section.fixedSize(horizontal: false, vertical: true)
-            ScrollView { section }
+    private func resultSection<Content: View>(height: CGFloat, estimated: CGFloat,
+                                               @ViewBuilder content: () -> Content) -> some View {
+        let available = max(0, height - 9)
+        let viewportHeight = min(available, measuredResultsHeight ?? estimated)
+        let rows = VStack(spacing: 0, content: content).padding(Self.sectionInset)
+        return ScrollViewReader { reader in
+            ScrollView {
+                rows.onGeometryChange(for: CGFloat.self) { $0.size.height } action: { measuredResultsHeight = $0 }
+            }
+            .frame(height: viewportHeight)
+            .defaultScrollAnchor(.top)
+            .onChange(of: browser.picked) { _, index in
+                guard let index, browser.offers.indices.contains(index) else { return }
+                reader.scrollTo(browser.offers[index].id)
+            }
         }
-        .frame(maxHeight: max(0, height - 9))
     }
 
     private var field: some View {
@@ -184,9 +249,11 @@ struct Omnibox: View {
 
     private func rows(_ offers: [IndexedOffer], inPanel: Bool) -> some View {
         ForEach(offers, id: \.element.id) { index, offer in
-            Row(offer: offer, picked: browser.picked == index, inPanel: inPanel, faviconVersion: typing.faviconVersion)
+            Row(offer: offer, picked: browser.picked == index, inPanel: inPanel, faviconVersion: typing.faviconVersion,
+                copied: typing.copiedOffer == offer.id)
                 .contentShape(Rectangle())
                 .onTapGesture { browser.take(offer) }
+                .id(offer.id)
         }
     }
 
@@ -197,14 +264,24 @@ struct Omnibox: View {
                 .contentShape(Rectangle())
                 .onTapGesture { _ = browser.lockSiteOffer() }
         }
-        let primary = offers.filter { !$0.element.kind.isBottomHistory }
-        let bottom = offers.filter { $0.element.kind.isBottomHistory }
-        rows(primary, inPanel: inPanel)
-        if !primary.isEmpty, !bottom.isEmpty {
-            panelDivider
-                .padding(.vertical, 3)
+        if browser.summoning {
+            rows(offers, inPanel: inPanel)
+        } else {
+            let primary = offers.filter { !$0.element.kind.isLocalResult }
+            let local = offers.filter { $0.element.kind.isLocalResult }
+            let featured = primary.prefix { $0.element.kind.panelRank == 0 }
+            rows(Array(featured), inPanel: inPanel)
+            let remaining = Array(primary.dropFirst(featured.count))
+            if !featured.isEmpty, !remaining.isEmpty {
+                sectionHeading("Search suggestions")
+            }
+            rows(remaining, inPanel: inPanel)
+            if !local.isEmpty {
+                if !primary.isEmpty { panelDivider.padding(.vertical, 4) }
+                sectionHeading("Tabs, Bookmarks & History")
+                rows(local, inPanel: inPanel)
+            }
         }
-        rows(bottom, inPanel: inPanel)
         if let note = browser.switcherNote {
             Text(note)
                 .font(.system(size: 13))
@@ -215,9 +292,19 @@ struct Omnibox: View {
         }
     }
 
+    private func sectionHeading(_ title: String) -> some View {
+        Text(title)
+            .font(.system(size: 11, weight: .medium))
+            .foregroundStyle(Palette.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.rowInset)
+            .padding(.vertical, 5)
+            .accessibilityAddTraits(.isHeader)
+    }
+
     /// The toolbar already supplies the input. Its list opens below the bar.
     private var list: some View {
-        VStack(spacing: 0) { regularRows(Array(browser.offers.enumerated())) }
+        VStack(spacing: 0) { regularRows(browser.presentedOffers) }
             .padding(6)
             .background(Palette.ground, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             .overlay {
@@ -237,9 +324,13 @@ struct Omnibox: View {
         let picked: Bool
         var inPanel = false
         var faviconVersion = 0
+        var copied = false
 
         @State private var hovering = false
         @State private var showsImageCredits = false
+
+        private var featured: Bool { offer.kind.panelRank == 0 }
+        private var artworkSize: CGFloat { Omnibox.iconTileSize }
 
         var body: some View {
             HStack(spacing: 10) {
@@ -260,7 +351,14 @@ struct Omnibox: View {
                         .font(.system(size: 12))
                         .foregroundStyle(Palette.muted)
                 }
-                if let source {
+                if copied {
+                    Label("Copied", systemImage: "checkmark")
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(Palette.ink)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Palette.wash, in: Capsule())
+                } else if let source {
                     Text(source)
                         .font(.system(size: 11, weight: inPanel ? .regular : .medium))
                         .foregroundStyle(Palette.muted)
@@ -271,14 +369,17 @@ struct Omnibox: View {
                 }
             }
             .padding(.horizontal, Omnibox.rowInset)
-            .padding(.vertical, (offer.kind == .wikipedia || offer.answerMeta?.artwork != nil) ? 10 : (inPanel ? 8 : 9))
+            .padding(.vertical, featured ? 8 : (inPanel ? 5 : 6))
             .background {
                 if picked {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
-                        .fill(Palette.wash)
+                        .fill(inPanel ? Color.accentColor.opacity(0.38) : Palette.wash)
                 } else if hovering {
                     RoundedRectangle(cornerRadius: 9, style: .continuous)
                         .fill(Palette.hover)
+                } else if featured {
+                    RoundedRectangle(cornerRadius: 9, style: .continuous)
+                        .fill(inPanel ? .black.opacity(0.18) : Palette.wash.opacity(0.55))
                 }
             }
             .onHover { hovering = $0 }
@@ -287,56 +388,57 @@ struct Omnibox: View {
 
         @ViewBuilder
         private var leadingIcon: some View {
-            if offer.kind == .wikipedia {
-                if let credit = offer.previewImage, let image = NSImage(data: credit.bytes) {
-                    let alignment: Alignment = image.size.height > image.size.width * 1.1 ? .top : .center
-                    Button {
-                        showsImageCredits.toggle()
-                    } label: {
-                        Image(nsImage: image)
-                            .resizable()
-                            .scaledToFill()
-                            .frame(width: 38, height: 38, alignment: alignment)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                                    .strokeBorder(Palette.hairline, lineWidth: 1)
-                            )
-                    }
-                    .buttonStyle(.plain)
-                    .help("Image credits")
-                    .accessibilityLabel("Image credits")
-                    .popover(isPresented: $showsImageCredits, arrowEdge: .bottom) {
-                        VStack(alignment: .leading, spacing: 6) {
-                            if !credit.artist.isEmpty {
-                                Text(credit.artist).font(.callout)
-                            }
-                            if let url = credit.licenseURL {
-                                Link(credit.license, destination: url)
-                            } else {
-                                Text(credit.license).font(.callout)
-                            }
-                            Link("Wikimedia Commons", destination: credit.source)
-                        }
-                        .padding(12)
-                    }
-                } else {
-                    symbol("book.closed")
-                        .frame(width: 38, height: 38)
-                        .background(Palette.wash, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            if let credit = offer.previewImage, let image = NSImage(data: credit.bytes) {
+                let alignment: Alignment = image.size.height > image.size.width * 1.1 ? .top : .center
+                Button {
+                    showsImageCredits.toggle()
+                } label: {
+                    Image(nsImage: image)
+                        .resizable()
+                        .scaledToFill()
+                        .frame(width: artworkSize, height: artworkSize, alignment: alignment)
+                        .clipShape(Omnibox.iconTile)
+                        .overlay(
+                            Omnibox.iconTile
+                                .strokeBorder(Palette.hairline, lineWidth: 1)
+                        )
                 }
+                .buttonStyle(.plain)
+                .help("Image credits")
+                .accessibilityLabel("Image credits")
+                .popover(isPresented: $showsImageCredits, arrowEdge: .bottom) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        if !credit.artist.isEmpty {
+                            Text(credit.artist).font(.callout)
+                        }
+                        if let url = credit.licenseURL {
+                            Link(credit.license, destination: url)
+                        } else if !credit.license.isEmpty {
+                            Text(credit.license).font(.callout)
+                        }
+                        Link(credit.sourceLabel, destination: credit.source)
+                    }
+                    .padding(12)
+                }
+            } else if offer.kind == .wikipedia {
+                symbol(["martial artist", " fighter", " singer", " musician", " actor", " actress"]
+                    .contains(where: offer.title.lowercased().contains) ? "person.crop.square" : "book.closed")
+                    .frame(width: artworkSize, height: artworkSize)
+                    .background(Palette.wash, in: Omnibox.iconTile)
             } else if offer.kind == .answer, let artBytes = offer.answerMeta?.artwork, let image = NSImage(data: artBytes) {
                 Image(nsImage: image)
                     .resizable()
                     .scaledToFill()
-                    .frame(width: 38, height: 38)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .frame(width: artworkSize, height: artworkSize)
+                    .clipShape(Omnibox.iconTile)
                     .overlay(
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        Omnibox.iconTile
                             .strokeBorder(Palette.hairline, lineWidth: 1)
                     )
             } else {
-                regularIcon.frame(width: 14, height: 14)
+                regularIcon
+                    .frame(width: Omnibox.iconTileSize, height: Omnibox.iconTileSize)
+                    .background(Palette.wash, in: Omnibox.iconTile)
             }
         }
 
@@ -396,6 +498,7 @@ struct Omnibox: View {
         }
 
         private var detail: String? {
+            if let detail = offer.suggestionDetail { return detail }
             if inPanel, offer.kind == .open {
                 return offer.url.host().map(Address.withoutWWW)
             }
@@ -434,31 +537,6 @@ struct Omnibox: View {
             let host = offer.url.host().map(Address.withoutWWW) ?? ""
             return host.first.map { String($0).uppercased() } ?? "•"
         }
-    }
-}
-
-/// Keeps the input anchored as results grow on each side. The first subview
-/// draws the shared surface behind the three sections.
-private struct SearchPanelLayout: Layout {
-    let width: CGFloat
-    let inputTop: CGFloat
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let section = ProposedViewSize(width: width, height: nil)
-        let above = subviews[1].sizeThatFits(section).height
-        let input = subviews[2].sizeThatFits(section).height
-        let below = subviews[3].sizeThatFits(section).height
-        let start = bounds.minY + inputTop - above
-        let center = bounds.midX
-        subviews[0].place(at: CGPoint(x: center, y: start), anchor: .top,
-                          proposal: ProposedViewSize(width: width, height: above + input + below))
-        subviews[1].place(at: CGPoint(x: center, y: start), anchor: .top, proposal: section)
-        subviews[2].place(at: CGPoint(x: center, y: start + above), anchor: .top, proposal: section)
-        subviews[3].place(at: CGPoint(x: center, y: start + above + input), anchor: .top, proposal: section)
     }
 }
 
@@ -518,6 +596,8 @@ private struct SiteOfferRow: View {
     var body: some View {
         HStack(spacing: 10) {
             SiteIcon(site: site, faviconVersion: faviconVersion)
+                .frame(width: Omnibox.iconTileSize, height: Omnibox.iconTileSize)
+                .background(Palette.wash, in: Omnibox.iconTile)
             Text("Search \(site.name)")
                 .font(.system(size: 13))
                 .foregroundStyle(Palette.ink)

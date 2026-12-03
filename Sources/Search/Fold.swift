@@ -51,6 +51,13 @@ import WebKit
 // menu bar just above, so the strip always waits for the pointer to settle.
 
 extension Browser {
+    /// Whether the hidden column floats as a rounded card when peeked: always
+    /// when `asCards` is on, and also in Edge to edge mode when `floatingColumn`
+    /// is enabled (#1952).
+    var columnFloats: Bool {
+        folded && !frontFillsHere && (asCards || (prefs.sidebar && prefs.floatingColumn))
+    }
+
     /// ⌘S. The column, or the strip across the top, out of the way, or back.
     func toggleFold() {
         // Asked to keep the tabs in sight: the column goes to icons only and
@@ -335,7 +342,7 @@ extension Browser {
         func lies() -> Bool {
             if !prefs.sidebar { return point.y >= size.height - Metrics.strip }
             // A floating card stands a gap in, its edge to pull just past it.
-            let reach = effectiveColumnWidth + (asCards ? Metrics.cardGap + 5 : 0)
+            let reach = effectiveColumnWidth + (asCards || (prefs.sidebar && prefs.floatingColumn) ? Metrics.cardGap + 5 : 0)
             return right ? point.x >= size.width - reach : point.x <= reach
         }
         if peeking { return lies() }
@@ -544,7 +551,7 @@ struct Fold: View {
                     // it does beside the page's card (see CardEdge), or its
                     // own white where the page is no card.
                     // Away exactly when the lights are, which ride with it.
-                    SideBar(browser: browser, prefs: prefs, onFrame: browser.asCards,
+                    SideBar(browser: browser, prefs: prefs, onFrame: browser.asCards || floating,
                             corner: floating ? Metrics.cardRadius : 0, onDrag: { [pointer, onDrag] width in
                         pointer.edgeHeld = width != nil
                         onDrag(width)
@@ -674,7 +681,7 @@ struct Fold: View {
 
     /// The column out over the page as a floating card (see body).
     private var floating: Bool {
-        folding && browser.asCards
+        folding && (browser.asCards || (prefs.sidebar && prefs.floatingColumn))
     }
 
     /// How far the column is slid off the window's edge: all of it, the

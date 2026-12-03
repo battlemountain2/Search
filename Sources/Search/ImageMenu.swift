@@ -51,18 +51,37 @@ final class ImageRelay: NSObject, WKScriptMessageHandler {
         // Only an address this menu will act on takes WebKit's own menu
         // away; any other scheme keeps it, rather than getting nothing.
         var src = el.currentSrc && el.naturalWidth >= 2 && /^(https?|data|blob):/i.test(el.currentSrc) ? el.currentSrc : '';
-        // A picture that is also a link keeps WebKit's own menu, which has
-        // the link's items as well as the picture's: a grid of posts is all
-        // pictures, and every one of them a link to open in a new tab. Its
-        // Copy Image and Download Image are told which picture they are for,
-        // to be this app's (PageView), or that there is none.
-        // An extension with right-click items keeps WebKit's menu too: its
-        // items for a picture are only ever in WebKit's (see keepMenu).
-        if (src && !linked(e) && !window.__officeImagesKeep) {
-          e.preventDefault();
-          relay.postMessage({ src: src });
+        return { src: src, linked: linked(e), keep: !!window.__officeImagesKeep };
+      }
+      Object.defineProperty(window, '__officeImagesDecide', { value: decide });
+      // While a right-click goes through the page's listeners: whatever they
+      // change on it. A page that keeps WebKit's menu away to put up its
+      // own (Google Drive over a preview, #1965) changes it and keeps its
+      // menu; one that only blocks right-click changes nothing and gets ours.
+      function watchPage() {
+        var seen = new MutationObserver(function () {});
+        seen.observe(document, { childList: true, subtree: true, attributes: true, characterData: true });
+        return seen;
+      }
+      function standsIn(e, seen) {
+        var answered = seen.takeRecords().length > 0;
+        seen.disconnect();
+        return e.defaultPrevented && !answered;
+      }
+      Object.defineProperty(window, '__officeImagesWatchPage', { value: watchPage });
+      Object.defineProperty(window, '__officeImagesStandsIn', { value: standsIn });
+      document.addEventListener('contextmenu', function (e) {
+        if (!e.isTrusted) return;
+        var said = decide(e);
+        if (!said) return;
+        if (said.src && !said.linked && !said.keep) {
+          var seen = watchPage();
+          window.addEventListener('contextmenu', function late(e2) {
+            if (e2 === e && standsIn(e, seen)) relay.postMessage({ src: said.src });
+          }, { once: true });
+          setTimeout(function () { seen.disconnect(); }, 0);
         } else {
-          relay.postMessage({ src: src, kept: true });
+          relay.postMessage({ src: said.src, kept: true });
         }
       }, true);
       // As the middle button finds a link (MiddleRelay): on the path, so one

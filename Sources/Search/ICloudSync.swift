@@ -1361,6 +1361,11 @@ final class MacSide: ICloudLocal {
         // The order is iCloud's, wherever the home is in it.
         Store.settings.set(true, forKey: "spaces.orderKept")
         Spaces.write(list, profile: Profile.personalID)
+        // Surface restored spaces when this Mac has never made a choice.
+        if list.count > 1, list.contains(where: { space in !before.contains { $0.id == space.id } }),
+           !Shared.prefs.usesSpaces, Store.settings.object(forKey: "spaces") == nil {
+            Shared.prefs.usesSpaces = true
+        }
     }
 
     /// A space deleted on another Mac: as Delete Space does here (and as

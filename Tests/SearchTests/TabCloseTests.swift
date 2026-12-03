@@ -112,6 +112,21 @@ final class TabCloseTests: XCTestCase {
         XCTAssertNotNil(a.built)
     }
 
+    func testTidyPreservesKeptTabsAndUndoesTheBatch() {
+        let (first, active, named, second, awake) = (tab("A"), tab("B"), tab("C"), tab("D"), tab("E"))
+        named.name = "Kept"
+        awake.keepAwake = true
+        browser.showRow([first, active, named, second, awake], active: active.id)
+        let addresses = browser.tabs.map(\.address)
+        browser.tidySpace()
+        XCTAssertEqual(browser.tabs.map(\.id), [active.id, named.id, awake.id])
+        XCTAssertTrue(browser.canUndoTidySpace)
+        browser.undoTidySpace()
+        XCTAssertEqual(browser.tabs.map(\.address), addresses)
+        XCTAssertEqual(browser.activeID, active.id)
+        XCTAssertFalse(browser.canUndoTidySpace)
+    }
+
     func testNoHistoryKeepsNeighbour() {
         let (_, b, c) = viewedBAC()
         browser.select(b)

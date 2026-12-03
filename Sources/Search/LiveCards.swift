@@ -36,21 +36,35 @@ enum LiveCards {
         "nba": ("basketball/nba", "NBA", "basketball.fill"),
         "nfl": ("football/nfl", "NFL", "football.fill"),
         "mlb": ("baseball/mlb", "MLB", "baseball.fill"),
-        "nhl": ("hockey/nhl", "NHL", "hockey.puck.fill")
+        "nhl": ("hockey/nhl", "NHL", "hockey.puck.fill"),
+        "mls": ("soccer/usa.1", "MLS", "soccerball"),
+        "epl": ("soccer/eng.1", "Premier League", "soccerball"),
+        "laliga": ("soccer/esp.1", "La Liga", "soccerball"),
+        "bundesliga": ("soccer/ger.1", "Bundesliga", "soccerball")
     ]
 
-    private enum Intent {
+    enum Intent {
         case currency(amount: Double, from: String, to: String)
         case weather(city: String)
+        case timezone(city: String)
+        case quote(String)
+        case schedule(String, league: String?)
         case sports(league: String, filter: String?)
         case media(term: String, entity: String, label: String, icon: String)
+        case book(String)
+        case nasaImage(String)
 
         var key: String {
             switch self {
             case .currency(let amount, let from, let to): return "cur:\(amount):\(from):\(to)"
+            case .quote(let symbol): return "quote:\(symbol)"
+            case .schedule(let team, let league): return "schedule:\(league ?? ""):\(team)"
             case .weather(let city): return "wx:\(city.lowercased())"
+            case .timezone(let city): return "tz:\(city.lowercased())"
             case .sports(let league, let filter): return "sp:\(league):\(filter ?? "")"
             case .media(let term, let entity, _, _): return "md:\(entity):\(term.lowercased())"
+            case .book(let query): return "book:\(query.lowercased())"
+            case .nasaImage(let query): return "nasa:\(query.lowercased())"
             }
         }
     }
@@ -76,10 +90,33 @@ enum LiveCards {
             fetched = await fetchCurrency(amount: amount, from: from, to: to, url: fallbackSearchURL)
         case .weather(let city):
             fetched = await fetchWeather(city: city, url: fallbackSearchURL)
+        case .timezone(let city):
+            fetched = await fetchTime(city: city, url: fallbackSearchURL)
         case .sports(let league, let filter):
             fetched = await fetchSports(league: league, filter: filter, fallbackURL: fallbackSearchURL)
+        case .quote(let symbol):
+            fetched = await fetchQuote(symbol)
+        case .schedule(let team, let league):
+            fetched = await fetchSchedule(team, league: league, fallback: fallbackSearchURL)
         case .media(let term, let entity, let label, let icon):
-            fetched = await fetchMedia(term: term, entity: entity, label: label, icon: icon, fallbackURL: fallbackSearchURL)
+            if entity == "tvSeason", let show = await fetchShow(term) {
+                fetched = show
+            } else {
+                let media = await fetchMedia(term: term, entity: entity, label: label, icon: icon, fallbackURL: fallbackSearchURL)
+                if let media {
+                    fetched = media
+                } else if entity == "movie" {
+                    fetched = await fetchMovieMetadata(term)
+                } else if entity == "album" {
+                    fetched = await fetchMusicBrainzAlbumCard(term)
+                } else {
+                    fetched = nil
+                }
+            }
+        case .book(let query):
+            fetched = await fetchBook(query, fallbackURL: fallbackSearchURL)
+        case .nasaImage(let query):
+            fetched = await fetchNASAImage(query, fallbackURL: fallbackSearchURL)
         }
         if let fetched {
             await storeCachedCard(fetched, for: cacheKey)
@@ -165,6 +202,23 @@ enum LiveCards {
 
         // 3. Sports & UFC ("ufc", "ufc 315", "ufc tonight", "nba scores", "nfl")
         let words = low.split(whereSeparator: \.isWhitespace).map(String.init)
+        let quoteKeywords = ["stock", "etf", "quote"]
+        var quote: String?
+        if words.count == 1, low.hasPrefix("$") { quote = String(low.dropFirst()) }
+        if words.count == 2, quoteKeywords.contains(words[0]) { quote = words[1] }
+        if words.count == 2, quoteKeywords.contains(words[1]) { quote = words[0] }
+        if let quote, quote.range(of: #"^[a-z][a-z0-9.-]{0,9}$"#, options: .regularExpression) != nil {
+            return .quote(quote.uppercased())
+        }
+
+        for suffix in [" next game", " next match", " next fixture"] where low.hasSuffix(suffix) {
+            var parts = low.dropLast(suffix.count).split(whereSeparator: \.isWhitespace).map(String.init)
+            let league = parts.first.flatMap { sportEndpoints[$0] != nil && $0 != "ufc" ? $0 : nil }
+            if league != nil { parts.removeFirst() }
+            let team = parts.joined(separator: " ")
+            if team.count >= 2, team.count <= 55 { return .schedule(team, league: league) }
+        }
+
         if let first = words.first, sportEndpoints[first] != nil {
             if words.count == 1 { return .sports(league: first, filter: nil) }
             let rest = Set(words.dropFirst())
@@ -198,6 +252,7 @@ enum LiveCards {
         }
         let mediaSuffixes: [(suffix: String, entity: String, label: String, icon: String)] = [
             (" movie", "movie", "Movie", "film.fill"),
+            (" tv show", "tvSeason", "TV Show", "tv.fill"),
             (" album", "album", "Album", "square.stack.fill"),
             (" soundtrack", "album", "Album", "square.stack.fill"),
             (" song", "musicTrack", "Music", "music.note"),
@@ -209,10 +264,394 @@ enum LiveCards {
                 return .media(term: term, entity: entry.entity, label: entry.label, icon: entry.icon)
             }
         }
+
+        // 5. Local Time, Books & ISBN, Space Imagery
+        if let extra = parseExpandedIntent(trimmed: trimmed, low: low, words: words) {
+            return extra
+        }
         return nil
     }
 
     // MARK: - Fetchers
+
+    private struct MarketChart: Decodable {
+        struct Chart: Decodable {
+            struct Result: Decodable {
+                struct Meta: Decodable {
+                    let currency: String
+                    let instrumentType: String
+                    let regularMarketPrice: Double
+                    let regularMarketTime: TimeInterval
+                }
+                let meta: Meta
+            }
+            let result: [Result]?
+        }
+        let chart: Chart
+    }
+
+    private static func fetchQuote(_ symbol: String) async -> Suggestion? {
+        guard let chart = URL(string: "https://query1.finance.yahoo.com/v8/finance/chart/\(symbol)?interval=1d&range=1d"),
+              let data = await get(chart),
+              let quote = (try? JSONDecoder().decode(MarketChart.self, from: data))?.chart.result?.first?.meta,
+              ["EQUITY", "ETF"].contains(quote.instrumentType), quote.regularMarketPrice.isFinite,
+              quote.regularMarketTime.isFinite, quote.regularMarketTime > 0,
+              let link = URL(string: "https://finance.yahoo.com/quote/\(symbol)/") else { return nil }
+        let price = quote.regularMarketPrice.formatted(.currency(code: quote.currency))
+        let asOf = Date(timeIntervalSince1970: quote.regularMarketTime).formatted(date: .abbreviated, time: .shortened)
+        return linkedCard("\(symbol) · \(price)", detail: "Market quote as of \(asOf)", url: link,
+                          source: "Yahoo Finance", icon: "chart.line.uptrend.xyaxis")
+    }
+
+    private struct Team: Decodable {
+        let id: String
+        let abbreviation: String?
+        let displayName: String
+        let shortDisplayName: String?
+        let name: String?
+
+        func matches(_ query: String) -> Bool {
+            [displayName, shortDisplayName, name, abbreviation].compactMap { $0 }
+                .contains { $0.compare(query, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame }
+        }
+    }
+
+    private struct TeamDirectory: Decodable {
+        struct Sport: Decodable {
+            struct League: Decodable {
+                struct Entry: Decodable { let team: Team }
+                let teams: [Entry]?
+            }
+            let leagues: [League]
+        }
+        let sports: [Sport]
+    }
+
+    @MainActor private static var teamCache: [String: (at: Date, teams: [Team])] = [:]
+
+    @MainActor private static func teams(in league: String) async -> [Team] {
+        if let entry = teamCache[league], Date().timeIntervalSince(entry.at) < 86_400 { return entry.teams }
+        guard let path = sportEndpoints[league]?.path,
+              let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(path)/teams?limit=100"),
+              let data = await get(url),
+              let directory = try? JSONDecoder().decode(TeamDirectory.self, from: data) else { return [] }
+        let teams = directory.sports.flatMap { $0.leagues.flatMap { ($0.teams ?? []).map(\.team) } }
+        if !teams.isEmpty { teamCache[league] = (Date(), teams) }
+        return teams
+    }
+
+    private struct TeamSchedule: Decodable {
+        struct Event: Decodable {
+            struct Competition: Decodable {
+                struct Status: Decodable {
+                    struct State: Decodable { let state: String }
+                    let type: State
+                }
+                let status: Status?
+                let timeValid: Bool?
+            }
+            struct Link: Decodable { let href: URL }
+            let name: String
+            let date: String
+            let timeValid: Bool?
+            let competitions: [Competition]
+            let links: [Link]?
+        }
+        let events: [Event]
+    }
+
+    private static func fetchSchedule(_ name: String, league: String?, fallback: URL) async -> Suggestion? {
+        let leagues = league.map { [$0] } ?? ["nba", "nfl", "mlb", "nhl", "epl", "mls", "laliga", "bundesliga"]
+        let matches = await withTaskGroup(of: [(String, Team)].self) { group in
+            for key in leagues {
+                group.addTask { await teams(in: key).filter { $0.matches(name) }.map { (key, $0) } }
+            }
+            var result: [(String, Team)] = []
+            for await teams in group { result += teams }
+            return result
+        }
+        guard matches.count == 1, let (key, team) = matches.first, let meta = sportEndpoints[key],
+              !team.id.isEmpty, team.id.allSatisfy(\.isNumber),
+              // Soccer schedules otherwise return completed matches only.
+              let url = URL(string: "https://site.api.espn.com/apis/site/v2/sports/\(meta.path)/teams/\(team.id)/schedule?fixture=true"),
+              let data = await get(url),
+              let schedule = try? JSONDecoder().decode(TeamSchedule.self, from: data) else { return nil }
+        let formatter = ISO8601DateFormatter()
+        let now = Date()
+        let upcoming = schedule.events.compactMap { event -> (TeamSchedule.Event, Date)? in
+            let stamp = event.date.count == 17 && event.date.hasSuffix("Z") ? String(event.date.dropLast()) + ":00Z" : event.date
+            guard event.competitions.first?.status?.type.state == "pre",
+                  let date = formatter.date(from: stamp), date > now else { return nil }
+            return (event, date)
+        }
+        guard let (event, date) = upcoming.min(by: { $0.1 < $1.1 }) else { return nil }
+        let hasTime = event.timeValid ?? event.competitions.first?.timeValid ?? true
+        let detail = date.formatted(date: .abbreviated, time: hasTime ? .shortened : .omitted)
+        let link = event.links?.first { $0.href.scheme == "https" }?.href ?? fallback
+        return linkedCard(event.name, detail: detail, url: link, source: "ESPN · \(meta.label)", icon: meta.icon)
+    }
+
+    struct TVShow: Decodable {
+        struct Artwork: Decodable { let medium: URL? }
+        struct Named: Decodable { let name: String? }
+        struct Episode: Decodable {
+            let season: Int?
+            let number: Int?
+            let name: String?
+            let airdate: String?
+        }
+        struct Embedded: Decodable { let nextepisode: Episode? }
+        let id: Int
+        let name: String
+        let url: URL
+        let status: String?
+        let genres: [String]?
+        let premiered: String?
+        let averageRuntime: Int?
+        let runtime: Int?
+        let network: Named?
+        let webChannel: Named?
+        let image: Artwork?
+        let _embedded: Embedded?
+    }
+
+    @MainActor static var tvShowCache: [String: (at: Date, show: TVShow?)] = [:]
+    @MainActor private static var tvSeasonsCache: [Int: (at: Date, seasons: [TVSeason])] = [:]
+    @MainActor static var posterCache: [String: (at: Date, credit: WikipediaPreview.ImageCredit?)] = [:]
+
+    private static func exactShow(_ term: String) async -> TVShow? {
+        let key = term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let cached = await MainActor.run(body: { tvShowCache[key] }),
+           Date().timeIntervalSince(cached.at) < 600 { return cached.show }
+        var components = URLComponents(string: "https://api.tvmaze.com/singlesearch/shows")!
+        components.queryItems = [
+            URLQueryItem(name: "q", value: term),
+            URLQueryItem(name: "embed", value: "nextepisode"),
+        ]
+        guard let url = components.url, let (data, status) = await getWithStatus(url) else { return nil }
+        let show: TVShow? = if status == 200,
+            let decoded = try? JSONDecoder().decode(TVShow.self, from: data),
+            decoded.name.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame,
+            decoded.url.scheme == "https", decoded.url.host == "www.tvmaze.com" {
+            decoded
+        } else { nil }
+        if status == 200 || status == 404 {
+            await MainActor.run {
+                if tvShowCache.count >= 64 { tvShowCache.removeAll() }
+                tvShowCache[key] = (Date(), show)
+            }
+        }
+        return show
+    }
+
+    private static func fetchShow(_ term: String) async -> Suggestion? {
+        guard let show = await exactShow(term) else { return nil }
+        return await buildShowCard(show)
+    }
+
+    private struct TVSeason: Decodable {
+        struct Artwork: Decodable { let medium: URL? }
+        let number: Int
+        let url: URL?
+        let image: Artwork?
+    }
+
+    static func parseSeasonQuery(_ text: String) -> (show: String, number: Int)? {
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard words.count >= 3, words.dropLast().last?.lowercased() == "season",
+              let number = words.last.flatMap({ Int($0) }), number > 0 else { return nil }
+        return (words.dropLast(2).joined(separator: " "), number)
+    }
+
+    static func isSeasonQuery(_ text: String) -> Bool {
+        parseSeasonQuery(text) != nil
+    }
+
+    static func seasonArtwork(for text: String) async -> WikipediaPreview.ImageCredit? {
+        guard let parsed = parseSeasonQuery(text) else { return nil }
+        let cacheKey = "season:\(parsed.show.lowercased()):\(parsed.number)"
+        if let cached = await MainActor.run(body: { posterCache[cacheKey] }),
+           Date().timeIntervalSince(cached.at) < 600 { return cached.credit }
+        guard let show = await exactShow(parsed.show) else { return nil }
+        let seasons: [TVSeason]
+        if let cachedSeasons = await MainActor.run(body: { tvSeasonsCache[show.id] }),
+           Date().timeIntervalSince(cachedSeasons.at) < 600 {
+            seasons = cachedSeasons.seasons
+        } else {
+            guard let url = URL(string: "https://api.tvmaze.com/shows/\(show.id)/seasons"),
+                  let (data, status) = await getWithStatus(url) else { return nil }
+            let decoded = status == 200 ? ((try? JSONDecoder().decode([TVSeason].self, from: data)) ?? []) : []
+            if status == 200 || status == 404 {
+                await MainActor.run {
+                    if tvSeasonsCache.count >= 48 { tvSeasonsCache.removeAll() }
+                    tvSeasonsCache[show.id] = (Date(), decoded)
+                }
+            }
+            seasons = decoded
+        }
+        guard let season = seasons.first(where: { $0.number == parsed.number }),
+              let credit = await verifiedSeasonCredit(season, showPosterURL: show.image?.medium) else {
+            return nil
+        }
+        await storePoster(credit, for: cacheKey)
+        return credit
+    }
+
+    /// Requires a distinct season image and refuses a show-wide poster masquerading as season art.
+    static func verifiedSeasonCredit(from seasonsData: Data, number: Int, showPosterURL: URL? = nil) -> (imageURL: URL, source: URL)? {
+        guard let seasons = try? JSONDecoder().decode([TVSeason].self, from: seasonsData),
+              let season = seasons.first(where: { $0.number == number }),
+              let source = season.url, source.scheme == "https", source.host == "www.tvmaze.com",
+              let image = season.image?.medium, image.scheme == "https", image.host == "static.tvmaze.com",
+              image != showPosterURL else { return nil }
+        return (image, source)
+    }
+
+    private static func verifiedSeasonCredit(_ season: TVSeason, showPosterURL: URL?) async -> WikipediaPreview.ImageCredit? {
+        guard let source = season.url, source.scheme == "https", source.host == "www.tvmaze.com",
+              let image = season.image?.medium, image.scheme == "https", image.host == "static.tvmaze.com",
+              image != showPosterURL else { return nil }
+        return await fetchImageCredit(from: image, source: source)
+    }
+
+    static func showPosterArtwork(for term: String) async -> WikipediaPreview.ImageCredit? {
+        let key = "show:\(term.lowercased())"
+        if let cached = await MainActor.run(body: { posterCache[key] }),
+           Date().timeIntervalSince(cached.at) < 600 { return cached.credit }
+        guard let show = await exactShow(term),
+              let image = show.image?.medium, image.scheme == "https", image.host == "static.tvmaze.com" else {
+            return nil
+        }
+        guard let credit = await fetchImageCredit(from: image, source: show.url) else { return nil }
+        await storePoster(credit, for: key)
+        return credit
+    }
+
+    static func mediaPosterArtwork(for term: String, entity: String) async -> WikipediaPreview.ImageCredit? {
+        let key = "itunes:\(entity):\(term.lowercased())"
+        if let cached = await MainActor.run(body: { posterCache[key] }),
+           Date().timeIntervalSince(cached.at) < 600 { return cached.credit }
+        var parts = URLComponents(string: "https://itunes.apple.com/search")!
+        parts.queryItems = [
+            URLQueryItem(name: "term", value: term),
+            URLQueryItem(name: "entity", value: entity),
+            URLQueryItem(name: "limit", value: "3"),
+            URLQueryItem(name: "country", value: "US")
+        ]
+        guard let url = parts.url, let (data, status) = await getWithStatus(url), status == 200,
+              let items = (try? JSONDecoder().decode(ITunesResponse.self, from: data))?.results else {
+            return entity == "album" ? await musicBrainzAlbumArtwork(for: term) : nil
+        }
+        guard let match = items.first(where: { item in
+            let title = item.trackName ?? item.collectionName ?? ""
+            return title.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }),
+              let artRaw = match.artworkUrl100, let artURL = URL(string: artRaw), artURL.scheme == "https",
+              let link = match.trackViewUrl.flatMap(URL.init(string:)) ?? match.collectionViewUrl.flatMap(URL.init(string:)),
+              link.scheme == "https",
+              let credit = await fetchImageCredit(from: artURL, source: link, artist: match.artistName ?? "", license: "Apple Media") else {
+            return entity == "album" ? await musicBrainzAlbumArtwork(for: term) : nil
+        }
+        await storePoster(credit, for: key)
+        return credit
+    }
+
+    static func fetchImageCredit(from imageURL: URL, source: URL,
+                                 artist: String = "", license: String = "",
+                                 allowRedirectHostSuffix: String? = nil) async -> WikipediaPreview.ImageCredit? {
+        guard !Task.isCancelled else { return nil }
+        var request = URLRequest(url: imageURL, timeoutInterval: 3)
+        request.setValue("image/jpeg,image/png,image/webp", forHTTPHeaderField: "Accept")
+        guard let (bytes, response) = try? await EngineSuggest.previewSession.data(for: request),
+              let reply = response as? HTTPURLResponse, reply.statusCode == 200,
+              let finalHost = reply.url?.host?.lowercased(),
+              finalHost == imageURL.host?.lowercased()
+                || (allowRedirectHostSuffix.map { finalHost == $0 || finalHost.hasSuffix("." + $0) } ?? false),
+              ["image/jpeg", "image/png", "image/webp"].contains(reply.mimeType ?? ""),
+              bytes.count <= 256 * 1024 else { return nil }
+        return WikipediaPreview.ImageCredit(
+            bytes: bytes, artist: artist, license: license, licenseURL: nil,
+            source: source, originalSource: imageURL
+        )
+    }
+
+    @MainActor
+    static func storePoster(_ credit: WikipediaPreview.ImageCredit, for key: String) {
+        if posterCache.count >= 48 { posterCache.removeAll() }
+        posterCache[key] = (Date(), credit)
+    }
+
+    private struct FilmSearch: Decodable {
+        struct Entry: Decodable {
+            let id: String
+            let label: String
+            let description: String?
+        }
+        let search: [Entry]
+    }
+
+    private static func fetchMovieMetadata(_ term: String) async -> Suggestion? {
+        var query = URLComponents(string: "https://www.wikidata.org/w/api.php")!
+        query.queryItems = [
+            .init(name: "action", value: "wbsearchentities"), .init(name: "search", value: term),
+            .init(name: "language", value: "en"), .init(name: "limit", value: "8"),
+            .init(name: "format", value: "json")
+        ]
+        guard let url = query.url, let data = await get(url),
+              let search = try? JSONDecoder().decode(FilmSearch.self, from: data) else { return nil }
+        let matches = search.search.filter {
+            let description = $0.description?.lowercased() ?? ""
+            return $0.label.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame &&
+                description.range(of: #"\b(film|movie)\b"#, options: .regularExpression) != nil
+        }
+        guard matches.count == 1, let film = matches.first,
+              film.id.range(of: #"^Q[0-9]+$"#, options: .regularExpression) != nil,
+              let details = URL(string: "https://www.wikidata.org/wiki/Special:EntityData/\(film.id).json"),
+              let raw = await get(details),
+              let json = (try? JSONSerialization.jsonObject(with: raw)) as? [String: Any],
+              let entities = json["entities"] as? [String: [String: Any]],
+              let claims = entities[film.id]?["claims"] as? [String: [[String: Any]]],
+              let link = URL(string: "https://www.wikidata.org/wiki/\(film.id)") else { return nil }
+        func values(_ key: String) -> [[String: Any]] {
+            (claims[key] ?? []).compactMap { claim in
+                guard claim["rank"] as? String != "deprecated",
+                      let snak = claim["mainsnak"] as? [String: Any],
+                      let raw = snak["datavalue"] as? [String: Any] else { return nil }
+                return raw["value"] as? [String: Any]
+            }
+        }
+        let dates = values("P577").compactMap { value -> String? in
+            guard let stamp = value["time"] as? String, stamp.hasPrefix("+"),
+                  let precision = value["precision"] as? Int, precision >= 9 else { return nil }
+            return String(stamp.dropFirst().prefix(precision >= 11 ? 10 : 4))
+        }
+        let duration = values("P2047").compactMap { value -> Int? in
+            guard let amount = (value["amount"] as? String).flatMap(Double.init),
+                  let unit = value["unit"] as? String else { return nil }
+            let minutes: Double
+            switch unit.split(separator: "/").last {
+            case "Q7727": minutes = amount
+            case "Q25235": minutes = amount * 60
+            case "Q11574": minutes = amount / 60
+            default: return nil
+            }
+            return minutes >= 1 && minutes < 1_500 ? Int(minutes.rounded()) : nil
+        }.first
+        let directorID = values("P57").compactMap { $0["id"] as? String }.first
+        let directorName = directorID != nil ? await fetchWikidataLabel(id: directorID!) : nil
+        let poster = await mediaPosterArtwork(for: film.label, entity: "movie")
+        var detail = [directorName, dates.min().map { "Released \($0)" }, duration.map { "\($0) min" }].compactMap { $0 }
+        if detail.isEmpty { return nil }
+        var card = linkedCard(film.label, detail: detail.joined(separator: " · "), url: link, source: "Wikidata · Film", icon: "film.fill")
+        if let poster { card.answerMeta?.artwork = poster.bytes }
+        return card
+    }
+
+    static func linkedCard(_ title: String, detail: String, url: URL, source: String, icon: String) -> Suggestion {
+        var card = Suggestion(key: title, title: detail, url: url, kind: .answer)
+        card.answerMeta = .init(symbolName: icon, sourceLabel: source, swatch: nil, multiline: false, opensURL: true)
+        return card
+    }
 
     private static func fetchCurrency(amount: Double, from: String, to: String, url: URL) async -> Suggestion? {
         let rate: Double?
@@ -283,16 +722,7 @@ enum LiveCards {
     }
 
     private static func fetchWeather(city: String, url: URL) async -> Suggestion? {
-        var geo = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
-        geo.queryItems = [
-            URLQueryItem(name: "name", value: city),
-            URLQueryItem(name: "count", value: "1"),
-            URLQueryItem(name: "language", value: "en"),
-            URLQueryItem(name: "format", value: "json")
-        ]
-        guard let geoURL = geo.url,
-              let geoData = await get(geoURL),
-              let place = (try? JSONDecoder().decode(GeocodeResponse.self, from: geoData))?.results?.first else { return nil }
+        guard let place = await geocodePlace(city) else { return nil }
 
         var wx = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
         wx.queryItems = [
@@ -389,10 +819,19 @@ enum LiveCards {
               let item = (try? JSONDecoder().decode(ITunesResponse.self, from: data))?.results.first else { return nil }
 
         let title = item.trackName ?? item.collectionName ?? term
+        if entity == "movie" {
+            guard title.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame,
+                  item.releaseDate != nil || item.trackTimeMillis != nil else { return nil }
+        }
         var details: [String] = []
         if let artist = item.artistName, !artist.isEmpty { details.append(artist) }
         if let genre = item.primaryGenreName, !genre.isEmpty { details.append(genre) }
-        if let date = item.releaseDate, date.count >= 4 { details.append(String(date.prefix(4))) }
+        if let date = item.releaseDate, date.count >= 4 {
+            details.append(entity == "movie" && date.count >= 10 ? String(date.prefix(10)) : String(date.prefix(4)))
+        }
+        if entity == "movie", let duration = item.trackTimeMillis, duration >= 60_000 {
+            details.append("\(duration / 60_000) min")
+        }
 
         let artworkData: Data?
         if let artRaw = item.artworkUrl100, let artURL = URL(string: artRaw), artURL.scheme == "https" {
@@ -418,13 +857,18 @@ enum LiveCards {
 
     // MARK: - Helpers
 
-    private static func get(_ url: URL) async -> Data? {
-        var request = URLRequest(url: url)
+    static func get(_ url: URL) async -> Data? {
+        guard let (data, status) = await getWithStatus(url), status == 200 else { return nil }
+        return data
+    }
+
+    static func getWithStatus(_ url: URL) async -> (Data, Int)? {
+        var request = URLRequest(url: url, timeoutInterval: 4)
         request.setValue("Search/\(Updater.version) (https://github.com/battlemountain2/Search)", forHTTPHeaderField: "User-Agent")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await EngineSuggest.previewSession.data(for: request),
-              let http = response as? HTTPURLResponse, http.statusCode == 200 else { return nil }
-        return data
+              let http = response as? HTTPURLResponse else { return nil }
+        return (data, http.statusCode)
     }
 
     private static func eventState(_ event: [String: Any]) -> String {
@@ -457,7 +901,7 @@ enum LiveCards {
         let rates: [String: Double]
     }
 
-    private struct GeocodeResponse: Decodable {
+    struct GeocodeResponse: Decodable {
         struct Place: Decodable {
             let name: String
             let latitude: Double
@@ -469,7 +913,7 @@ enum LiveCards {
         let results: [Place]?
     }
 
-    private static func stateAbbrev(_ admin1: String) -> String? {
+    static func stateAbbrev(_ admin1: String) -> String? {
         let map: [String: String] = [
             "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA",
             "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE", "Florida": "FL", "Georgia": "GA",
@@ -506,6 +950,7 @@ enum LiveCards {
             let artistName: String?
             let primaryGenreName: String?
             let releaseDate: String?
+            let trackTimeMillis: Int?
             let artworkUrl100: String?
             let trackViewUrl: String?
             let collectionViewUrl: String?

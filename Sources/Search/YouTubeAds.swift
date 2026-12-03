@@ -74,15 +74,25 @@ enum YouTubeAds {
         "youtube-nocookie.com", "www.youtube-nocookie.com",
     ]
 
-    /// Lightweight CSS hint for YouTube Theater Mode: skips heavy ambient
-    /// cinematics canvas transitions while leaving WebKit's native `<video>`
-    /// hardware presentation layer untouched.
+    /// Lightweight CSS + fullscreen-exit guard for YouTube: skips heavy
+    /// ambient cinematics canvas transitions and briefly freezes Polymer layout
+    /// animations across `fullscreenchange` so exiting fullscreen never stalls.
     static func theaterPolishScript(for host: String?) -> WKUserScript? {
         guard let host, ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) else { return nil }
         let css = """
         ytd-watch-flexy #cinematics,
         ytd-watch-flexy #cinematics canvas {
             transition: none !important;
+            animation: none !important;
+        }
+        html.__search-fs-settling *,
+        html.__search-fs-settling *::before,
+        html.__search-fs-settling *::after {
+            transition: none !important;
+            animation: none !important;
+        }
+        html.__search-fs-settling #cinematics {
+            display: none !important;
         }
         """
         let source = """
@@ -93,6 +103,19 @@ enum YouTubeAds {
             style.id = id;
             style.textContent = \(String(reflecting: css));
             (document.head || document.documentElement).appendChild(style);
+            let settleTimer = null;
+            const settle = () => {
+                const root = document.documentElement;
+                if (!root) return;
+                root.classList.add('__search-fs-settling');
+                if (settleTimer) clearTimeout(settleTimer);
+                settleTimer = setTimeout(() => {
+                    root.classList.remove('__search-fs-settling');
+                    settleTimer = null;
+                }, 450);
+            };
+            document.addEventListener('fullscreenchange', settle, true);
+            document.addEventListener('webkitfullscreenchange', settle, true);
         })();
         """
         return WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: Web.world)

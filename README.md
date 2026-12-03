@@ -47,7 +47,7 @@ On purpose:
 
 - No extension you have to install to feel at home. Blocking ads, hiding clutter, reading mode, picture-in-picture and passwords are built in; extensions are there for everything else.
 - No account and no cloud of ours. Your history and passwords are on your Mac and nowhere else. Sync with iCloud keeps your open tabs, pins, spaces, bookmarks and a few settings in your own iCloud, end to end encrypted: on for a new install once you leave the welcome, where its switch is, and off for a Search you had before until you turn it on.
-- Search suggestions contact the chosen search engine. Optional Rich search previews send eligible queries to English Wikipedia and can fetch credited thumbnails from Wikimedia Commons. Search may fetch icons for bookmark chips and address results from the sites they represent. Enhanced Shield downloads enabled filter packs from their maintainers. The inherited updater checks Office Commun's feed.
+- Search suggestions contact the chosen search engine. Optional Rich search previews send eligible queries and a few suggested completions to English Wikipedia and can fetch credited thumbnails from Wikimedia Commons. A matched article title can go to Openverse for missing artwork or an alternate image when two rows would show the same picture. Search may fetch icons for bookmark chips and address results from the sites they represent. Enhanced Shield downloads enabled filter packs from their maintainers. The inherited updater checks Office Commun's feed.
 
 ## Privacy, concretely
 

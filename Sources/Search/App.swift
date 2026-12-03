@@ -425,6 +425,11 @@ struct SearchApp: App {
                 Button("Paste and Go") { browser.pasteAndGo() }
                     .shortcut("tabs.pasteAndGo")
                 Divider()
+                Button("Tidy This Space") { browser.tidySpace() }
+                    .disabled(!browser.canTidySpace)
+                if browser.canUndoTidySpace {
+                    Button("Undo Tidy This Space") { browser.undoTidySpace() }
+                }
                 Button("Close Other Tabs") { if let tab = browser.active { browser.closeOthers(but: tab) } }
                     .shortcut("tabs.closeOthers")
                     .disabled(browser.tabs.count < 2)
@@ -542,18 +547,30 @@ struct SearchApp: App {
                 Button("Passwords…") { browser.managing = true }
                     .shortcut("app.passwords")
             }
-            QuitAndHelp(iphoneAsk: iphoneAsk.open)
+            QuitAndHelp(browser: browser, iphoneAsk: iphoneAsk.open)
         }
     }
 }
 
-/// Quit Search, which can ask first (Settings › General), and Help. One
-/// value, because a scene's commands take at most ten.
+/// Window always-on-top toggle, Quit Search (which can ask first in
+/// Settings › General), and Help. One value, because a scene's commands take
+/// at most ten.
 private struct QuitAndHelp: Commands {
+    /// The window in front's browser. Not observed: the menu would be built
+    /// again on every change of it, as the other menu toggles aren't.
+    let browser: Browser
     /// Whether Help offers Search for iPhone… (IPhoneAsk.swift).
     let iphoneAsk: Bool
 
     var body: some Commands {
+        CommandGroup(after: .windowArrangement) {
+            Toggle("Keep Window on Top", isOn: Binding(
+                get: { browser.alwaysOnTop },
+                set: { browser.alwaysOnTop = $0 }
+            ))
+            .shortcut("view.alwaysOnTop")
+            .disabled(browser.fullScreen)
+        }
         CommandGroup(replacing: .appTermination) {
             Button("Quit Search") {
                 if Links.shouldQuit() { NSApp.terminate(nil) }
@@ -1110,7 +1127,7 @@ struct ContentView: View {
             // whole window, as Arc's, in place of the page's (idea 753).
             ZStack {
                 if browser.launching && !browser.summoning {
-                    HomeGrid(browser: browser)
+                    HomeGrid(browser: browser, high: true)
                 }
                 Omnibox(browser: browser, over: true, high: true)
             }
@@ -1318,17 +1335,20 @@ struct ContentView: View {
                 resting?.isHidden = window?.styleMask.contains(.fullScreen) ?? false
                 // Only the window you were in, or every window's video would come.
                 browser.appLeft()
+                SecureInput.scheduleRelease()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { note in
                 if let window, (note.object as? NSWindow) === window { Browsers.becameKey(browser) }
             }
             .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.activeSpaceDidChangeNotification)) { _ in
                 if browser.prefs.keepsWindow, browser.tabs.contains(where: \.immersed) { immersing() }
+                SecureInput.scheduleRelease()
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.didResignKeyNotification)) { note in
                 if let window, (note.object as? NSWindow) === window {
                     browser.tabSwitcher.cancel()
                     if browser.commandHeld { browser.commandHeld = false }
+                    SecureInput.scheduleRelease()
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: NSWindow.willEnterFullScreenNotification)) { note in

@@ -2200,6 +2200,9 @@ final class Bench {
                 var out: [String: Any] = [
                     "typed": browser.typed, "editing": browser.editing,
                     "offers": browser.offers.map { [$0.key, kind($0), $0.url.absoluteString] },
+                    "displayOrder": browser.displayOfferIndices,
+                    "offerArtwork": browser.offers.map { $0.previewImage != nil },
+                    "displayArtworkSources": browser.presentedOffers.map { $0.element.previewImage?.source.absoluteString ?? "" },
                     "offerIcons": browser.offers.map { Favicons.shared.cached(for: $0.url) != nil },
                     "faviconVersion": browser.typing.faviconVersion,
                     // The grey rest of an address the field would finish to.

@@ -2,6 +2,15 @@ import XCTest
 @testable import Search
 
 final class QuickAnswerTests: XCTestCase {
+    func testNewLiveCardsRequireSpecificSearchIntent() {
+        XCTAssertEqual(LiveCards.questionKey(for: "$AAPL"), "quote:AAPL")
+        XCTAssertEqual(LiveCards.questionKey(for: "VOO etf"), "quote:VOO")
+        XCTAssertEqual(LiveCards.questionKey(for: "nba Celtics next game"), "schedule:nba:celtics")
+        XCTAssertEqual(LiveCards.questionKey(for: "Arsenal next match"), "schedule::arsenal")
+        XCTAssertEqual(LiveCards.questionKey(for: "Severance TV show"), "md:tvSeason:severance")
+        XCTAssertNil(LiveCards.questionKey(for: "docs SwiftUI"))
+    }
+
     func testArithmeticAndPercentages() {
         XCTAssertEqual(QuickAnswer.evaluate("2x2="), .init(answer: "4", detail: "2x2", kind: .math))
         XCTAssertEqual(QuickAnswer.evaluate("2 + 3 X (4 - 1)")?.answer, "11")

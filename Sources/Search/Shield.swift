@@ -203,6 +203,7 @@ final class Shield: ObservableObject {
             "action": ["type": "css-display-none", "selector": Shield.slots.joined(separator: ", ")],
         ])
         rules += YouTubeAds.rules
+        rules += SoundCloudAds.rules
         rules += Shield.slotsBySite.map { entry in
             [
                 "trigger": ["url-filter": ".*", "if-domain": entry.sites],
@@ -302,12 +303,7 @@ final class Shield: ObservableObject {
             // multi-megabyte filter downloads at launch.
             let hasCustom = !custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             if !forceFetch && (hasCachedLists || hasCustom || !shouldFetch) {
-                let cachedOutput = await Task.detached(priority: .utility) {
-                    let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
-                    return ShieldLists.compile(texts: texts, customText: custom)
-                }.value
-                if Task.isCancelled { return }
-                await self.activateExtraChunks(cachedOutput, customText: custom)
+                await self.activateCachedLists(enabledKinds, custom: custom)
             }
 
             guard shouldFetch, !Task.isCancelled else { return }
@@ -317,24 +313,14 @@ final class Shield: ObservableObject {
                 self.listStatus = "Updating filter lists…"
             }
             let updated = await ShieldLists.fetchEnabled(enabledKinds)
-            if Task.isCancelled { return }
+            guard !Task.isCancelled else { return }
             if updated {
                 let now = Date()
                 Store.settings.set(now, forKey: "shield.lists.updatedAt")
                 self.lastUpdated = now
-                let output = await Task.detached(priority: .utility) {
-                    let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
-                    return ShieldLists.compile(texts: texts, customText: custom)
-                }.value
-                if Task.isCancelled { return }
-                await self.activateExtraChunks(output, customText: custom)
-            } else if !hasCachedLists || forceFetch {
-                let output = await Task.detached(priority: .utility) {
-                    let texts = enabledKinds.compactMap { ShieldLists.readCached(for: $0) }
-                    return ShieldLists.compile(texts: texts, customText: custom)
-                }.value
-                if Task.isCancelled { return }
-                await self.activateExtraChunks(output, customText: custom)
+            }
+            if updated || !hasCachedLists || forceFetch {
+                await self.activateCachedLists(enabledKinds, custom: custom)
             }
         }
     }
@@ -349,42 +335,69 @@ final class Shield: ObservableObject {
         return kinds
     }
 
-    private func activateExtraChunks(_ output: ShieldLists.CompiledOutput, customText: String) async {
+    private func activateCachedLists(_ kinds: [ShieldListKind], custom: String) async {
         guard let store else {
             listUpdating = false
             return
         }
-        var compiled: [WKContentRuleList] = []
-        var activeRuleCount = 0
+        let input = await Task.detached(priority: .utility) {
+            ShieldLists.cachedInput(kinds, custom: custom)
+        }.value
+        guard !Task.isCancelled else { return }
 
-        for chunk in output.chunks {
-            let loaded = await ShieldLists.compileResilient(chunk, store: store)
+        if let manifest = ShieldLists.packManifest(for: input.fingerprint) {
+            var cached: [WKContentRuleList] = []
+            for pack in manifest.packs {
+                guard !Task.isCancelled else { return }
+                guard let list = try? await store.contentRuleList(forIdentifier: pack.identifier) else { break }
+                cached.append(list)
+            }
             guard !Task.isCancelled else { return }
-            for (ruleList, count) in loaded {
-                compiled.append(ruleList)
-                activeRuleCount += count
+            if cached.count == manifest.packs.count {
+                showExtraLists(cached, count: manifest.packs.reduce(0) { $0 + $1.count }, custom: custom)
+                return
             }
         }
 
+        let output = await Task.detached(priority: .utility) { input.compile() }.value
         guard !Task.isCancelled else { return }
-        let keepIDs = Set(compiled.map(\.identifier))
-        extraLists = compiled
-        extraRuleCount = activeRuleCount
-        listUpdating = false
-        if compiled.isEmpty {
-            listStatus = customText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                ? "Core shield active"
-                : "No valid custom rules"
-        } else {
-            listStatus = "\(compiled.count) filter \(compiled.count == 1 ? "pack" : "packs") compiled"
+        var lists: [WKContentRuleList] = []
+        var packs: [ShieldLists.PackManifest.Pack] = []
+        var complete = true
+        for chunk in output.chunks {
+            let loaded = await ShieldLists.compileResilient(chunk, store: store)
+            guard !Task.isCancelled else { return }
+            complete = complete && loaded.count == 1 && loaded.first?.0.identifier == chunk.identifier
+            for (list, count) in loaded {
+                lists.append(list)
+                packs.append(.init(identifier: list.identifier, count: count))
+            }
         }
-        onListsChanged?()
+        if complete {
+            ShieldLists.savePackManifest(.init(fingerprint: input.fingerprint, packs: packs))
+        }
+        showExtraLists(lists, count: packs.reduce(0) { $0 + $1.count }, custom: custom)
 
+        let keepIDs = Set(packs.map(\.identifier))
         let identifiers = await store.availableIdentifiers() ?? []
         for old in identifiers where old.hasPrefix(ShieldLists.cachePrefix) && !keepIDs.contains(old) {
             guard !Task.isCancelled else { return }
             try? await store.removeContentRuleList(forIdentifier: old)
         }
+    }
+
+    private func showExtraLists(_ lists: [WKContentRuleList], count: Int, custom: String) {
+        extraLists = lists
+        extraRuleCount = count
+        listUpdating = false
+        if lists.isEmpty {
+            listStatus = custom.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                ? "Core shield active"
+                : "No valid custom rules"
+        } else {
+            listStatus = "\(lists.count) filter \(lists.count == 1 ? "pack" : "packs") active"
+        }
+        onListsChanged?()
     }
 
     /// Every tab asks for it; whoever asks before it is ready is remembered.

@@ -364,7 +364,11 @@ final class StageView: NSView {
     func letGo(_ page: NSView) {
         guard parting === page else { return }
         parting = nil
-        if page.superview === self, page !== wanted { page.removeFromSuperview() }
+        if page.superview === self, page !== wanted {
+            SecureInput.resign(page)
+            page.removeFromSuperview()
+            SecureInput.scheduleRelease()
+        }
         page.alphaValue = 1
     }
 
@@ -608,14 +612,18 @@ final class StageView: NSView {
             // Unseen, and still drawn: WebKit asks whether its view is in a
             // window and not hidden, not whether anything shows of it.
             if view === parting {
+                SecureInput.resign(view)
                 view.alphaValue = 0
+                SecureInput.scheduleRelease()
                 continue
             }
             if Self.onCall(view) {
                 hold(view)
                 continue
             }
+            SecureInput.resign(view)
             view.removeFromSuperview()
+            SecureInput.scheduleRelease()
         }
         // Calls that ended, or pages that went elsewhere, are watched no more.
         for (key, watch) in calls {
@@ -680,10 +688,8 @@ final class StageView: NSView {
     private func hold(_ view: NSView) {
         view.alphaValue = 0
         if !(inspecting && subviews.contains(where: Self.isInspector)) { view.frame = bounds }
-        if let window, let responder = window.firstResponder as? NSView,
-           responder === view || responder.isDescendant(of: view) {
-            window.makeFirstResponder(nil)
-        }
+        SecureInput.resign(view)
+        SecureInput.scheduleRelease()
         let key = ObjectIdentifier(view)
         guard calls[key]?.web !== view, let web = view as? WKWebView else { return }
         calls[key]?.stop()

@@ -21,8 +21,13 @@ struct HomeGrid: View {
 
     @State private var frames: [Bookmark.ID: CGRect] = [:]
 
-    init(browser: Browser) {
+    let fitted: Bool
+    let high: Bool
+
+    init(browser: Browser, fitted: Bool = false, high: Bool = false) {
         self.browser = browser
+        self.fitted = fitted
+        self.high = high
         _prefs = ObservedObject(wrappedValue: browser.prefs)
         _typing = ObservedObject(wrappedValue: browser.typing)
     }
@@ -79,7 +84,7 @@ struct HomeGrid: View {
             let overLoadedPage = browser.launching && browser.active != nil && browser.active?.isBlank == false
             GeometryReader { page in
                 let width = min(Metrics.fieldWidth, max(0, page.size.width - 28))
-                let top = page.size.height / 2 - 30 + 25 + 12
+                let top = Omnibox.floatingFieldTop(in: page.size.height, fitted: fitted, high: high) + 48 + 13
                 let room = max(0, page.size.height - top - 16)
                 ChipFlow(gap: Self.gap) {
                     ForEach(sites) { site in

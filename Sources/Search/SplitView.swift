@@ -65,7 +65,7 @@ struct SplitStage: View {
                    browser.editing && !browser.fieldOnWindow && !browser.editingInline {
                     ZStack {
                         Palette.ground.opacity(0.92)
-                        HomeGrid(browser: browser)
+                        HomeGrid(browser: browser, fitted: true)
                         Omnibox(browser: browser, over: false, fitted: true)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -170,7 +170,7 @@ private struct PaneLayers: View {
 
             if focused {
                 if tab.isBlank || (browser.launching && !browser.summoning && !browser.fieldOnWindow) {
-                    HomeGrid(browser: browser)
+                    HomeGrid(browser: browser, fitted: true)
                 }
                 // Over a page with the field on the window, the window's.
                 if !(browser.fieldOnWindow && !tab.isBlank) {

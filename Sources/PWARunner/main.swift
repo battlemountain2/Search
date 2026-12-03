@@ -550,6 +550,82 @@ final class PWAWebViewModel: ObservableObject {
     func zoomOut() { if let z = webView?.pageZoom { webView?.pageZoom = z / 1.1 } }
 }
 
+// MARK: - Standalone PWA Content Shield
+
+@MainActor
+enum PWAContentShield {
+    private static let ruleListIdentifier = "com.battlemountain2.search.pwa-shield-v1"
+
+    private static let thirdPartyAdDomains = [
+        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
+        "googletagservices.com", "google-analytics.com", "googletagmanager.com",
+        "adservice.google.com", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
+        "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net",
+        "taboola.com", "outbrain.com", "pubmatic.com", "rubiconproject.com",
+        "openx.net", "smartadserver.com", "moatads.com", "scorecardresearch.com",
+    ]
+
+    private static func networkFilter(for domain: String) -> String {
+        let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
+        return "^https?://([^/]+\\.)?\(escaped)[:/]"
+    }
+
+    static func encodedRulesJSON() -> String? {
+        var rules: [[String: Any]] = thirdPartyAdDomains.map { domain in
+            [
+                "trigger": [
+                    "url-filter": networkFilter(for: domain),
+                    "load-type": ["third-party"],
+                ],
+                "action": ["type": "block"],
+            ]
+        }
+        // SoundCloud audio ads + header bidding + banner slots
+        rules += [
+            ["trigger": ["url-filter": "^https?://api-v2\\.soundcloud\\.com(:[0-9]+)?/audio-ads"], "action": ["type": "block"]],
+            ["trigger": ["url-filter": networkFilter(for: "adswizz.com"), "if-domain": ["*soundcloud.com"]], "action": ["type": "block"]],
+            ["trigger": ["url-filter": networkFilter(for: "htlbid.com"), "if-domain": ["*soundcloud.com"]], "action": ["type": "block"]],
+            ["trigger": ["url-filter": ".*", "if-domain": ["*soundcloud.com"]], "action": ["type": "css-display-none", "selector": ".bannerAd"]],
+        ]
+        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys]) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    /// Compiles (or reuses cached) WKContentRuleList and attaches it before
+    /// the PWA starts loading its initial page, with a bounded timeout so startup
+    /// never stalls if compilation is slow.
+    static func prepareAndAttach(to controller: WKUserContentController, completion: @escaping () -> Void) {
+        guard let store = WKContentRuleListStore.default(),
+              let json = encodedRulesJSON()
+        else {
+            completion()
+            return
+        }
+
+        var finished = false
+        let finishOnce: (WKContentRuleList?) -> Void = { list in
+            guard !finished else { return }
+            finished = true
+            if let list { controller.add(list) }
+            completion()
+        }
+
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+            finishOnce(nil)
+        }
+
+        store.lookUpContentRuleList(forIdentifier: ruleListIdentifier) { existing, _ in
+            if let existing {
+                DispatchQueue.main.async { finishOnce(existing) }
+                return
+            }
+            store.compileContentRuleList(forIdentifier: ruleListIdentifier, encodedContentRuleList: json) { compiled, _ in
+                DispatchQueue.main.async { finishOnce(compiled) }
+            }
+        }
+    }
+}
+
 // MARK: - NSViewRepresentable for WKWebView
 
 struct PWAWebViewRepresentable: NSViewRepresentable {
@@ -577,7 +653,9 @@ struct PWAWebViewRepresentable: NSViewRepresentable {
         webView.allowsBackForwardNavigationGestures = true
         model.webView = webView
 
-        injectCookiesAndLoad(store: store, webView: webView, startURL: startURL)
+        PWAContentShield.prepareAndAttach(to: config.userContentController) {
+            injectCookiesAndLoad(store: store, webView: webView, startURL: startURL)
+        }
         return webView
     }
 

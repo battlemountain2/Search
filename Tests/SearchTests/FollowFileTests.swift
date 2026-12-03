@@ -47,6 +47,10 @@ final class FollowFileTests: XCTestCase {
             "tabClickKeepsName",
             // Icons only on the bookmarks bar (idea 980).
             "bookmarksIconsOnly",
+            // The hidden column floats as a card edge to edge (#1952).
+            "floatingColumn",
+            // Clear keeps the tab you're on (#1976).
+            "clearKeepsFront",
         ])
     }
 

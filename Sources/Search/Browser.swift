@@ -93,6 +93,7 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            cancelSuggestionEnrichment()
             if let id = activeID, let next = tabs.first(where: { $0.id == id }) {
                 if next.autoMuted { next.setMuted(false, auto: false) }
                 if prefs.toolbarMatchesPage { next.refreshToolbarThemeColor(retryAfter: 0) }
@@ -539,6 +540,52 @@ final class Browser: NSObject, ObservableObject {
         get { typing.offers }
         set { if typing.offers != newValue { typing.offers = newValue } }
     }
+    var displayOfferIndices: [Int] {
+        guard !summoning else { return Array(offers.indices) }
+        let rows = offers
+        let completion = primarySearchCompletion
+        func rank(_ index: Int) -> Int {
+            index == 0 && rows[index].kind.isCommand ? -1 : rows[index].kind.panelRank
+        }
+        return rows.indices.sorted {
+            (rank($0), $0 == completion ? -1 : $0) < (rank($1), $1 == completion ? -1 : $1)
+        }
+    }
+
+    var presentedOffers: [(offset: Int, element: Suggestion)] {
+        var displayedImages: [WikipediaPreview.ImageCredit] = []
+        var illustratedSearches = 0
+        return displayOfferIndices.map { index in
+            var offer = offers[index]
+            if let image = offer.previewImage {
+                let webSearch = offer.kind == .search || offer.kind == .suggested
+                if (webSearch && illustratedSearches >= 2) || displayedImages.contains(where: { image.matchesArtwork($0) }) {
+                    offer.previewImage = nil
+                } else {
+                    displayedImages.append(image)
+                    if webSearch { illustratedSearches += 1 }
+                }
+            }
+            return (index, offer)
+        }
+    }
+
+    private var primarySearchCompletion: Int? {
+        guard !typed.isEmpty else { return nil }
+        return offers.firstIndex {
+            $0.kind == .suggested && WikipediaPreview.completesTitle($0.key, from: typed)
+        }
+    }
+
+    private func replaceOffersKeepingPick(_ updated: [Suggestion]) {
+        let previous = picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil }
+        let wasAutomatic = typing.pickedByTyping
+        offers = updated
+        guard let previous else { return }
+        picked = updated.firstIndex { $0.id == previous.id && $0.kind == previous.kind }
+        typing.pickedByTyping = wasAutomatic && picked != nil
+    }
+
     /// The rest of the best match, drawn grey after the caret. Tab takes it.
     private(set) var ending: String? {
         get { typing.ending }
@@ -1196,7 +1243,9 @@ final class Browser: NSObject, ObservableObject {
            let at = kept.firstIndex(where: { $0.user.caseInsensitiveCompare(given) == .orderedSame }) {
             kept.insert(kept.remove(at: at), at: 0)
         }
-        let known = Array(kept.prefix(5))
+        // All of them: a long list scrolls (#1215), and a cap left the
+        // sixth account out of reach (#1525).
+        let known = kept
         // A page waiting for a passkey has it under its sign-in's boxes, not
         // under a box for your address.
         let passkeys = fill == nil ? Passkeys.shared.offered(in: tab.built) : []
@@ -1290,7 +1339,7 @@ final class Browser: NSObject, ObservableObject {
             guard let self, ask == appleAsk, let field, field.tab == tab.id, field.code, tab.id == activeID,
                   ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost
             else { return }
-            let codes = Array(found.filter { ApplePasswords.belongs([$0.domain], to: appleHost, wide: wide) }.prefix(5))
+            let codes = found.filter { ApplePasswords.belongs([$0.domain], to: appleHost, wide: wide) }
             guard !codes.isEmpty else { return }
             suggesting = Suggesting(tab: tab.id, spot: field.spot, logins: [], host: host, clear: false,
                                     codes: codes, appleHost: appleHost, wide: wide)
@@ -1312,9 +1361,7 @@ final class Browser: NSObject, ObservableObject {
                   ApplePasswords.offers(on: tab.pageAddress, privateTab: tab.shy) == appleHost
             else { return }
             let mine = suggesting?.tab == tab.id ? suggesting?.logins ?? [] : []
-            let apple = Array(ApplePasswords.exactFirst(found, to: appleHost, wide: wide)
-                .filter { theirs in !mine.contains { $0.user.caseInsensitiveCompare(theirs.user) == .orderedSame } }
-                .prefix(5))
+            let apple = ApplePasswords.offered(found, to: appleHost, wide: wide, besides: mine)
             guard !apple.isEmpty else { return }
             if var up = suggesting, up.tab == tab.id {
                 up.apple = apple
@@ -3150,7 +3197,12 @@ final class Browser: NSObject, ObservableObject {
     var inScene = false
     /// Its window, once it has one.
     weak var window: NSWindow? {
-        didSet { if window != nil { shut = false } }
+        didSet {
+            if window != nil {
+                shut = false
+                applyWindowLevel()
+            }
+        }
     }
     /// Its window closed and kept: the last one, closed with the app running.
     /// Its tabs sleep meanwhile (see sleepShut); back, the ones it shows wake.
@@ -3173,7 +3225,24 @@ final class Browser: NSObject, ObservableObject {
     var isOpen: Bool { window != nil && !shut && !tucked }
     /// Its window fills the screen. macOS takes the window's buttons away
     /// then, so the room kept for them at the top goes too (idea 184).
-    @Published var fullScreen = false
+    @Published var fullScreen = false {
+        didSet { applyWindowLevel() }
+    }
+    /// Native macOS always-on-top mode for this window (#1974): raises
+    /// `window.level` to `.floating` so it stays above ordinary windows of
+    /// other apps while remaining interactive.
+    @Published var alwaysOnTop = false {
+        didSet { applyWindowLevel() }
+    }
+
+    func toggleAlwaysOnTop() {
+        alwaysOnTop.toggle()
+    }
+
+    func applyWindowLevel() {
+        guard let window else { return }
+        window.level = alwaysOnTop && !fullScreen ? .floating : .normal
+    }
     /// How far down the top bars sit in full screen while macOS has its menu
     /// bar and the bar with the window's buttons brought down over the top:
     /// they move down with it instead of lying under it (see
@@ -3812,12 +3881,14 @@ final class Browser: NSObject, ObservableObject {
             .dropFirst()
             .sink { [weak self] on in
                 guard let self, !on else { return }
-                wikipediaTask?.cancel()
-                wikipediaTask = nil
-                liveCardTask?.cancel()
-                liveCardTask = nil
-                offers.removeAll { $0.kind == .wikipedia || ($0.kind == .answer && $0.answerMeta?.opensURL == true) }
-                if let picked, picked >= offers.count { self.picked = nil }
+                self.cancelSuggestionEnrichment()
+                self.replaceOffersKeepingPick(self.offers.compactMap { offer in
+                    guard offer.kind != .wikipedia, !(offer.kind == .answer && offer.answerMeta?.opensURL == true) else { return nil }
+                    var plain = offer
+                    plain.previewImage = nil
+                    plain.suggestionDetail = nil
+                    return plain
+                })
             }
             .store(in: &bag)
 
@@ -5850,15 +5921,55 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
+    private var lastTidy: (space: UUID, batch: UUID)?
+
+    private var tidyCandidates: [Tab] {
+        let splitTabs = Set(splits.flatMap(\.tabs))
+        return tabs.filter { tab in
+            tab.id != activeID && tab.id != floating && tab.pin == nil && tab.name == nil &&
+            !tab.bench && !tab.shy && !tab.keepAwake && !tab.hasMedia && tab.draft.isEmpty &&
+            !splitTabs.contains(tab.id) && group(of: tab) == nil && tab.address != nil
+        }
+    }
+
+    var canTidySpace: Bool { !tidyCandidates.isEmpty }
+
+    var canUndoTidySpace: Bool {
+        guard let lastTidy, lastTidy.space == spaceID else { return false }
+        return ghosts.last?.batch == lastTidy.batch
+    }
+
+    func tidySpace() {
+        let going = tidyCandidates
+        guard !going.isEmpty else { return }
+        closingTogether(.tabs) { batch in
+            lastTidy = (spaceID, batch)
+            for tab in going { close(tab) }
+        }
+        announce(going.count == 1 ? "Tidied 1 tab" : "Tidied \(going.count) tabs")
+    }
+
+    func undoTidySpace() {
+        guard canUndoTidySpace, let batch = lastTidy?.batch else { return }
+        lastTidy = nil
+        reopen(batch: batch)
+    }
+
     /// Arc's Clear, on the line above the tabs that come and go: each of
     /// them closed as ⌘W closes it, and all of it remembered as one, so a
     /// single ⇧⌘T puts every tab back. Pins stay, and so does a tab group:
     /// a section you named is one you are keeping. The page on screen goes
     /// last, once an empty tab has taken its place: closed first, a
     /// neighbour would wake only to be closed.
+    /// With Clear keeps the tab you're on (off unless turned on), a first
+    /// click leaves the loose tab on screen, both halves of a split, and a
+    /// second click takes it (#1976).
     func clearTabs() {
-        let going = tabs.filter { $0.pin == nil && !$0.bench && group(of: $0) == nil }
-        guard !going.isEmpty else { return }
+        let loose = tabs.filter { $0.pin == nil && !$0.bench && group(of: $0) == nil }
+        guard !loose.isEmpty else { return }
+        let onScreen = visibleTabIDs
+        let behind = loose.filter { !onScreen.contains($0.id) }
+        let going = prefs.clearKeepsFront && !behind.isEmpty ? behind : loose
         closingTogether { batch in clear(going, batch: batch) }
     }
 
@@ -8327,10 +8438,7 @@ final class Browser: NSObject, ObservableObject {
         let pickedByTyping = typing.pickedByTyping
         let suggested = refreshing ? offers.filter { $0.kind == .suggested || $0.kind == .wikipedia || $0.kind == .answer } : []
         if !refreshing {
-            wikipediaTask?.cancel()
-            wikipediaTask = nil
-            liveCardTask?.cancel()
-            liveCardTask = nil
+            cancelSuggestionEnrichment()
         }
         defer {
             if refreshing {
@@ -8414,13 +8522,9 @@ final class Browser: NSObject, ObservableObject {
         // question changes.
         picked = nil
         if launching, prefs.arcTabPopup { offerTabs() }
+        if picked == nil, (!launching || !prefs.arcTabPopup) { addAddressTabOffers() }
         if prefs.returnTakesTop, picked == nil { pickTop() }
-        if picked == nil, !prefs.returnTakesTop {
-            ending = nil
-            if !launching || !prefs.arcTabPopup {
-                addAddressTabOffers()
-            }
-        }
+        if picked == nil, !prefs.returnTakesTop { ending = nil }
         if !refreshing {
             askEngine()
             askWikipedia()
@@ -8449,27 +8553,23 @@ final class Browser: NSObject, ObservableObject {
         offers = Array(rest.prefix(firstCommand)) + open + rest.dropFirst(firstCommand)
     }
 
-    /// Settings › Browsing › Return takes the top suggestion (#1556): the
-    /// place on top of the list is picked as you type, as in Arc's command
-    /// bar, so Return goes to the page you can see rather than searching
-    /// for the words. The field keeps what was typed, and ↑ lets go of the
-    /// row, as with ⌘T's open tabs. Only a place: a search on top is what
-    /// Return does already, and a command on top keeps Return as it does
-    /// everywhere. An address typed out goes where it says, and one the grey
-    /// ending finishes goes where the field shows.
+    /// Feature cards are displayed above search without becoming the default.
+    /// A blank split pane still prefers a tab it can bring into the pair.
     private func pickTop() {
-        guard Address.url(from: typed) == nil,
-              let first = offers.first, first.kind.isPlace
-        else { return }
+        guard Address.url(from: typed) == nil, let first = offers.first, !first.kind.isCommand else { return }
+        let splitPicker = active.map { $0.isBlank && split(for: $0) != nil } == true
+        let search = offers.firstIndex { $0.kind == .search }
+        guard let index = splitPicker && first.kind == .open
+            ? 0 : search ?? displayOfferIndices.first(where: { offers[$0].kind.isPlace }) else { return }
+        let top = offers[index]
         if let ending {
-            // Keep inline completion only when it leads to the exact top offer;
-            // otherwise clear it so the grey suffix never points elsewhere while Return opens row 0.
+            // The grey suffix must describe the same destination Return takes.
             let sameDestination = Address.url(from: typed + ending).map {
-                History.identity(for: $0) == History.identity(for: first.url)
+                History.identity(for: $0) == History.identity(for: top.url)
             } ?? false
             if !sameDestination { self.ending = nil }
         }
-        picked = 0
+        picked = index
         typing.pickedByTyping = true
     }
 
@@ -8609,39 +8709,148 @@ final class Browser: NSObject, ObservableObject {
         guard let question = engineQuestion(for: typed) else {
             suggester.stop()
             engineWords = ("", [])
+            askSuggestionArtwork()
             return
         }
         let words = typed.trimmingCharacters(in: .whitespacesAndNewlines)
         // Until the answer: last time's words that still begin with these.
-        let lower = words.lowercased()
-        let places = Set(offers.map { $0.key.lowercased() })
-        let still = engineWords.words.filter {
-            $0.lowercased().hasPrefix(lower) && $0.lowercased() != lower && !places.contains($0.lowercased())
+        if !engineWords.words.isEmpty {
+            let lower = words.lowercased()
+            let places = Set(offers.filter { $0.kind != .wikipedia }.map { $0.key.lowercased() })
+            let still = engineWords.words.filter {
+                $0.lowercased().hasPrefix(lower) && $0.lowercased() != lower && !places.contains($0.lowercased())
+            }
+            if !still.isEmpty { offers += engineOffers(still) }
         }
-        if !still.isEmpty { offers += engineOffers(still) }
         suggester.ask(question, words: words) { [weak self] answer in
             guard let self else { return }
             // Typed on since, or the field gone: nothing to answer.
             guard self.typed.trimmingCharacters(in: .whitespacesAndNewlines) == words,
                   self.fieldShowing, self.engineQuestion(for: self.typed) != nil
             else { return }
-            if let index = self.picked, self.offers.indices.contains(index) {
-                let kind = self.offers[index].kind
-                if kind == .suggested || kind == .wikipedia { return }
-            }
-            let local = self.offers.filter { $0.kind != .suggested && $0.kind != .wikipedia }
-            let wikipedia = self.offers.filter { $0.kind == .wikipedia }
+            let previous = self.picked.flatMap { self.offers.indices.contains($0) ? self.offers[$0] : nil }
+            let local = self.offers.filter { $0.kind != .suggested }
             self.engineWords = (words, answer)
-            let places = Set(local.map { $0.key.lowercased() })
-            let engines = self.engineOffers(answer.filter { !places.contains($0.lowercased()) })
-            let head = engines.first.map { [$0] } ?? []
-            let tail = Array(engines.dropFirst())
-            self.offers = local + head + wikipedia + tail
+            let places = Set(local.filter { $0.kind != .wikipedia }.map { $0.key.lowercased() })
+            let current = self.offers.filter { $0.kind == .suggested || $0.kind == .search }
+            var engines = self.engineOffers(answer.filter { !places.contains($0.lowercased()) })
+                .map { offer in current.first { $0.id == offer.id && $0.url == offer.url } ?? offer }
+            if let previous, previous.kind == .suggested, !engines.contains(where: { $0.id == previous.id }) {
+                engines.append(previous)
+            }
+            self.replaceOffersKeepingPick(local + engines)
+            if self.typing.pickedByTyping, previous?.kind == .search,
+               let index = self.primarySearchCompletion {
+                self.picked = index
+                self.typing.pickedByTyping = true
+            }
+            self.askSuggestionArtwork()
+            self.askForAlternateArtwork()
         }
     }
 
+    private var artworkGeneration: UInt64 = 0
     private var wikipediaTask: Task<Void, Never>?
+    private var wikipediaDetailsTask: Task<Void, Never>?
     private var liveCardTask: Task<Void, Never>?
+    private var suggestionArtworkTask: Task<Void, Never>?
+    private var alternateArtworkTask: Task<Void, Never>?
+    private var alternateArtworkKey: String?
+
+    private func cancelSuggestionEnrichment() {
+        artworkGeneration &+= 1
+        suggestionArtworkTask?.cancel()
+        suggestionArtworkTask = nil
+        alternateArtworkTask?.cancel()
+        alternateArtworkTask = nil
+        alternateArtworkKey = nil
+        wikipediaTask?.cancel()
+        wikipediaTask = nil
+        wikipediaDetailsTask?.cancel()
+        wikipediaDetailsTask = nil
+        liveCardTask?.cancel()
+        liveCardTask = nil
+    }
+
+    private func askSuggestionArtwork() {
+        suggestionArtworkTask?.cancel()
+        guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
+              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil else { return }
+        let generation = artworkGeneration
+        let query = typed
+        let tab = activeID
+        suggestionArtworkTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled, let browser = self,
+                  browser.artworkGeneration == generation,
+                  browser.activeID == tab, browser.typed == query,
+                  browser.fieldShowing, browser.prefs.wikipediaPreviews, browser.active?.shy != true,
+                  !browser.summoning, browser.siteChip == nil else { return }
+            let candidates = (browser.offers.filter { $0.kind == .suggested } + browser.offers.filter { $0.kind == .search })
+                .filter {
+                    $0.previewImage == nil &&
+                        (LiveCards.isSeasonQuery($0.key) || WikipediaPreview.artworkQuestion(for: $0.key) != nil)
+                }
+                .prefix(4)
+                .map { (id: $0.id, words: $0.key, destination: $0.url) }
+            guard !candidates.isEmpty else { return }
+            await withTaskGroup(of: (String, URL, WikipediaPreview.SuggestionArtwork?, WikipediaPreview.ImageCredit?).self) { group in
+                var pending = candidates.makeIterator()
+                func enqueueNext() {
+                    guard let candidate = pending.next() else { return }
+                    group.addTask {
+                        if LiveCards.isSeasonQuery(candidate.words) {
+                            let seasonArt = await LiveCards.seasonArtwork(for: candidate.words)
+                            return (candidate.id, candidate.destination, nil, seasonArt)
+                        }
+                        let artwork = await WikipediaPreview.suggestionArtwork(for: candidate.words)
+                        return (candidate.id, candidate.destination, artwork, artwork?.credit)
+                    }
+                }
+                for _ in 0..<3 { enqueueNext() }
+                for await (id, destination, artwork, image) in group {
+                    guard !Task.isCancelled, let browser = self,
+                          browser.artworkGeneration == generation,
+                          browser.activeID == tab, browser.typed == query,
+                          browser.fieldShowing, browser.prefs.wikipediaPreviews, browser.active?.shy != true,
+                          !browser.summoning, browser.siteChip == nil else {
+                        group.cancelAll()
+                        return
+                    }
+                    enqueueNext()
+                    guard let index = browser.offers.firstIndex(where: {
+                        $0.id == id && $0.url == destination && ($0.kind == .search || $0.kind == .suggested)
+                    }) else { continue }
+                    let matched = browser.offers[index]
+                    if let image {
+                        var updated = browser.offers
+                        updated[index].previewImage = image
+                        updated[index].suggestionDetail = artwork?.article.title
+                        browser.replaceOffersKeepingPick(updated)
+                    }
+                    if !LiveCards.isSeasonQuery(matched.key),
+                       let artwork,
+                       WikipediaPreview.completesTitle(matched.key, from: query),
+                       browser.offers.first(where: { $0.kind == .suggested })?.id == id,
+                       Browser.canPromoteFeatured(artwork.article, matched: matched,
+                                                  existing: browser.offers.first(where: { $0.kind == .wikipedia })),
+                       let question = browser.wikipediaQuestion(for: query) {
+                        var article = artwork.article
+                        article.previewImage = artwork.credit
+                        _ = browser.showWikipedia(article, for: question, tab: tab, match: artwork.match,
+                                                  replacingLowerConfidence: true)
+                    }
+                    browser.askForAlternateArtwork()
+                }
+            }
+        }
+    }
+
+    static func canPromoteFeatured(_ candidate: Suggestion, matched: Suggestion, existing: Suggestion?) -> Bool {
+        guard WikipediaPreview.sameTitle(candidate.key, matched.key) else { return false }
+        guard let existing else { return true }
+        return existing.previewImage == nil && !WikipediaPreview.sameTitle(existing.key, matched.key)
+    }
 
     private func askLiveCards() {
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
@@ -8684,39 +8893,128 @@ final class Browser: NSObject, ObservableObject {
         wikipediaTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(90))
             guard !Task.isCancelled, self?.isWaitingForWikipedia(url, tab: tab) == true else { return }
-            let preview = await WikipediaPreview.fetch(url)
-            guard !Task.isCancelled, let preview,
-                  self?.showWikipedia(preview.offer, for: url, tab: tab) == true else { return }
-            async let loadedImage: WikipediaPreview.ImageCredit? = {
-                if let thumbnail = preview.thumbnail { return await WikipediaPreview.fetchImage(thumbnail) }
-                return nil
-            }()
-            async let loadedSummary = WikipediaPreview.fetchSummaryDetails(for: preview.offer.url)
-            var image = await loadedImage
-            let summary = await loadedSummary
-            if image == nil, let fallbackURL = summary?.thumbnailURL, !Task.isCancelled {
-                image = await WikipediaPreview.fetchArticleThumbnail(from: fallbackURL, article: preview.offer.url)
-            }
-            guard !Task.isCancelled, let self, isWaitingForWikipedia(url, tab: tab),
-                  let index = offers.firstIndex(where: { $0.id == preview.offer.id }) else { return }
-            if let image { offers[index].previewImage = image }
-            if let summaryText = summary?.text, summaryText.count > offers[index].title.count {
-                let current = offers[index]
-                var updated = Suggestion(key: current.key, title: summaryText, url: current.url, kind: current.kind)
-                updated.previewImage = current.previewImage
-                offers[index] = updated
-            }
+            guard let self, let preview = await WikipediaPreview.fetch(url), !Task.isCancelled else { return }
+            _ = showWikipedia(preview.offer, for: url, tab: tab, match: preview)
         }
     }
 
-    private func showWikipedia(_ offer: Suggestion, for url: URL, tab: Tab.ID?) -> Bool {
+    private func showWikipedia(_ offer: Suggestion, for url: URL, tab: Tab.ID?,
+                               match: WikipediaPreview.Match? = nil,
+                               replacingLowerConfidence: Bool = false) -> Bool {
         guard isWaitingForWikipedia(url, tab: tab), !hasWikipediaPage(offer) else { return false }
-        if let firstSearch = offers.firstIndex(where: { $0.kind == .search }) {
-            offers.insert(offer, at: offers.index(after: firstSearch))
+        let existingIndex = offers.firstIndex(where: { $0.kind == .wikipedia })
+        if existingIndex != nil, !replacingLowerConfidence { return false }
+        var updated = offers
+        if let existingIndex {
+            updated[existingIndex] = offer
+            replaceOffersKeepingPick(updated)
+        } else if let firstSearch = updated.firstIndex(where: { $0.kind == .search }) {
+            updated.insert(offer, at: updated.index(after: firstSearch))
+            replaceOffersKeepingPick(updated)
         } else {
-            offers.append(offer)
+            updated.append(offer)
+            replaceOffersKeepingPick(updated)
+        }
+        let generation = artworkGeneration
+        wikipediaDetailsTask?.cancel()
+        wikipediaDetailsTask = Task { [weak self] in
+            async let articleSummary = WikipediaPreview.fetchSummaryDetails(for: offer.url)
+            var image = offer.previewImage
+            if image == nil, let thumbnail = match?.thumbnail {
+                image = await WikipediaPreview.fetchImage(thumbnail)
+            } else if image == nil, let poster = match?.posterURL {
+                image = await WikipediaPreview.fetchArticleThumbnail(from: poster, article: offer.url)
+            }
+            guard !Task.isCancelled, self?.artworkGeneration == generation,
+                  self?.isWaitingForWikipedia(url, tab: tab) == true else { return }
+            if let image { self?.updateWikipedia(offer, image: image) }
+
+            let summary = await articleSummary
+            guard !Task.isCancelled, self?.artworkGeneration == generation,
+                  self?.isWaitingForWikipedia(url, tab: tab) == true else { return }
+            self?.updateWikipedia(offer, summary: summary?.text)
+            self?.askForAlternateArtwork()
+            if image == nil, let thumbnail = summary?.thumbnailURL, thumbnail != match?.posterURL {
+                image = await WikipediaPreview.fetchArticleThumbnail(from: thumbnail, article: offer.url)
+            }
+            if image == nil, !Task.isCancelled, self?.artworkGeneration == generation,
+               self?.isWaitingForWikipedia(url, tab: tab) == true {
+                if LiveCards.isSeasonQuery(offer.key) {
+                    image = await LiveCards.seasonArtwork(for: offer.key)
+                } else if let media = WikipediaPreview.mediaFallbackKind(for: offer) {
+                    switch media {
+                    case .tvShow(let clean): image = await LiveCards.showPosterArtwork(for: clean)
+                    case .film(let clean): image = await LiveCards.mediaPosterArtwork(for: clean, entity: "movie")
+                    case .album(let clean): image = await LiveCards.mediaPosterArtwork(for: clean, entity: "album")
+                    case .book(let clean): image = await LiveCards.bookCoverArtwork(for: clean)
+                    }
+                }
+            }
+            if image == nil, !Task.isCancelled, self?.artworkGeneration == generation,
+               self?.isWaitingForWikipedia(url, tab: tab) == true {
+                image = await OpenversePreview.fetch(for: offer.key)
+            }
+            guard !Task.isCancelled, self?.artworkGeneration == generation,
+                  self?.isWaitingForWikipedia(url, tab: tab) == true, let image else { return }
+            self?.updateWikipedia(offer, image: image)
         }
         return true
+    }
+
+    private func updateWikipedia(_ offer: Suggestion, summary: String? = nil, image: WikipediaPreview.ImageCredit? = nil) {
+        guard let index = offers.firstIndex(where: { $0.id == offer.id }) else { return }
+        let current = offers[index]
+        var updated = Suggestion(key: current.key, title: summary.flatMap {
+            $0.count > current.title.count ? $0 : nil
+        } ?? current.title, url: current.url, kind: current.kind)
+        updated.previewImage = image ?? current.previewImage
+        var nextOffers = offers
+        nextOffers[index] = updated
+        replaceOffersKeepingPick(nextOffers)
+        if image != nil { askForAlternateArtwork() }
+    }
+
+    private func askForAlternateArtwork() {
+        guard alternateArtworkTask == nil, let question = wikipediaQuestion(for: typed),
+              let featured = offers.first(where: { $0.kind == .wikipedia }), let image = featured.previewImage else { return }
+        let requestKey = "\(artworkGeneration)|\(featured.url.absoluteString)|\(image.source.absoluteString)"
+        guard alternateArtworkKey != requestKey else { return }
+        let hasTarget = displayOfferIndices.map({ offers[$0] }).contains { offer in
+            guard offer.kind == .suggested || offer.kind == .search else { return false }
+            return offer.previewImage?.matchesArtwork(image) == true
+                || (offer.previewImage == nil && WikipediaPreview.sameTitle(offer.key, featured.key))
+        }
+        guard hasTarget else { return }
+        let generation = artworkGeneration
+        let tab = activeID
+        alternateArtworkKey = requestKey
+        alternateArtworkTask = Task { [weak self] in
+            defer {
+                if self?.artworkGeneration == generation {
+                    self?.alternateArtworkTask = nil
+                }
+            }
+            let commons = await WikipediaPreview.alternateImage(for: featured, avoiding: image)
+            let alternate = if let commons { commons } else { await OpenversePreview.fetch(for: featured.key, avoiding: image) }
+            guard let alternate,
+                  !Task.isCancelled, let self, self.artworkGeneration == generation,
+                  self.isWaitingForWikipedia(question, tab: tab),
+                  self.offers.contains(where: { $0.id == featured.id && $0.previewImage == image }) else { return }
+            let orderedOffers = self.displayOfferIndices
+            let targetIndex = orderedOffers.first(where: { idx in
+                let offer = self.offers[idx]
+                guard offer.kind == .suggested || offer.kind == .search else { return false }
+                return offer.previewImage?.matchesArtwork(image) == true
+            }) ?? orderedOffers.first(where: { idx in
+                let offer = self.offers[idx]
+                guard offer.kind == .suggested || offer.kind == .search else { return false }
+                return offer.previewImage == nil && WikipediaPreview.sameTitle(offer.key, featured.key)
+            })
+            guard let targetIndex else { return }
+            var nextOffers = self.offers
+            nextOffers[targetIndex].previewImage = alternate
+            self.replaceOffersKeepingPick(nextOffers)
+        }
     }
 
     private func isWaitingForWikipedia(_ url: URL, tab: Tab.ID?) -> Bool {
@@ -8981,16 +9279,17 @@ final class Browser: NSObject, ObservableObject {
     /// same question but must not share an answer: a list that appears under a
     /// resting cursor would otherwise rewrite the field before you had moved.
     func take(_ offer: Suggestion) {
+        if offer.kind == .answer, offer.answerMeta?.opensURL != true {
+            let board = NSPasteboard.general
+            board.clearContents()
+            if board.setString(offer.key, forType: .string) { typing.showCopied(offer) }
+            return
+        }
         // ⌘K's own last row, chosen with the pointer: a new tab, as Return.
         let aside = summoning && active?.isBlank == false
         summoning = false
         if case .command(let command) = offer.kind {
             command.run(on: self)
-        } else if case .answer = offer.kind, offer.answerMeta?.opensURL != true {
-            let board = NSPasteboard.general
-            board.clearContents()
-            board.setString(offer.key, forType: .string)
-            announce("Copied \(offer.key)")
         } else if let id = offer.tab, let tab = tabs.first(where: { $0.id == id }) {
             // From the empty page of a pair, as Return takes it (submit):
             // that tab comes into the pair.
@@ -9028,30 +9327,7 @@ final class Browser: NSObject, ObservableObject {
     /// The arrow keys walk the list, and walking off the top lets go of it.
     func walk(_ step: Int) {
         guard !offers.isEmpty else { return }
-        let order: [Int]
-        if editingInline {
-            let primary = offers.indices.filter { !offers[$0].kind.isBottomHistory }
-            let bottom = offers.indices.filter { offers[$0].kind.isBottomHistory }
-            order = primary + bottom
-        } else {
-            let above = offers.indices.filter { offers[$0].kind.isAboveSearchField }
-            let belowPrimary = offers.indices.filter { !offers[$0].kind.isAboveSearchField && !offers[$0].kind.isBottomHistory }
-            let belowHistory = offers.indices.filter { offers[$0].kind.isBottomHistory }
-            order = above + belowPrimary + belowHistory
-        }
-        // A tab picked by what was typed, let go of: its address goes from
-        // the grey ending too, so Return opens what was typed.
-        if typing.pickedByTyping, picked != nil {
-            if step < 0 {
-                ending = nil
-                picked = nil
-                return
-            }
-            if step > 0, picked == order.last {
-                picked = order.first(where: { !offers[$0].kind.isBottomHistory }) ?? order.first
-                return
-            }
-        }
+        let order = displayOfferIndices
         switch picked {
         case nil:
             if !summoning, siteChip == nil, !prefs.returnTakesTop, !(launching && prefs.arcTabPopup),
@@ -9059,7 +9335,7 @@ final class Browser: NSObject, ObservableObject {
                 // Start near the kind of answer the arrow asks for. After
                 // that, both keys follow the visible order of the rows.
                 if step > 0 {
-                    picked = offers.firstIndex { $0.kind == .suggested } ?? offers.firstIndex { $0.kind == .search } ?? 0
+                    picked = order.first { offers[$0].kind == .search || offers[$0].kind == .suggested } ?? order.first
                 } else {
                     picked = order.first { offers[$0].kind.isPlace } ?? order.last
                 }
@@ -9069,6 +9345,7 @@ final class Browser: NSObject, ObservableObject {
         case let here?:
             guard let position = order.firstIndex(of: here) else { picked = nil; return }
             let next = position + step
+            if next < 0 { ending = nil }
             picked = order.indices.contains(next) ? order[next] : nil
         }
     }
@@ -9098,6 +9375,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func dismiss() {
+        cancelSuggestionEnrichment()
         summoning = false
         cycling = false
         // The floating new tab was never a tab: nothing is left behind but
@@ -9191,6 +9469,14 @@ final class Browser: NSObject, ObservableObject {
             summoning = false
             if offers.isEmpty {
                 editing = false
+                return
+            }
+        }
+
+        if let picked, offers.indices.contains(picked) {
+            let offer = offers[picked]
+            if offer.kind == .answer, offer.answerMeta?.opensURL != true {
+                take(offer)
                 return
             }
         }
@@ -9292,6 +9578,9 @@ final class Browser: NSObject, ObservableObject {
         let js = on ? Dusk.shared.update(for: host) : "window.__officeDusk && (window.__officeDusk.force ? window.__officeDusk.force(false) : window.__officeDusk.update({ on: false }))"
         tab.built?.evaluateInSearch(js)
         tab.built?.underPageBackgroundColor = on ? Dusk.underPage : nil
+        if prefs.toolbarMatchesPage {
+            tab.scheduleToolbarThemeRefresh(after: 0.15)
+        }
     }
 
     /// ⌥⇧⌘D: every page as its site made it, until pressed again or Search
@@ -9871,6 +10160,17 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             let page = peekWindow(configuration, from: opener, going: url)
             opener.popupGesture.opened(page.id)
             return page.web
+        }
+        // A plain click on a target="_blank" link in a small window's page:
+        // on in the same small window, as its own links go (#1973).
+        if clicked, !behind, !beside, !popup, action.navigationType == .linkActivated,
+           action.modifierFlags.intersection([.shift, .command, .option, .control]).isEmpty,
+           !opener.popupGesture.held,
+           (action.request.httpMethod ?? "GET").uppercased() == "GET",
+           let url = action.request.url, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
+           LittleWindow.holding(opener.id) != nil {
+            DispatchQueue.main.async { opener.go(to: url) }
+            return nil
         }
         let tab = Tab(shy: opener.shy, configuration: configuration)
         tab.popup = popup
@@ -10643,6 +10943,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             if prefs.toolbarMatchesPage {
                 tab.applyToolbarThemeColorHint()
             }
+        }
+    }
+
+    func webView(_ webView: WKWebView, didCommitSameDocumentNavigation navigation: WKNavigation!) {
+        if prefs.toolbarMatchesPage, let tab = anyTab(for: webView) {
+            tab.scheduleToolbarThemeRefresh(after: 0.12, followUp: 0.65)
         }
     }
 

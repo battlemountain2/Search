@@ -137,8 +137,12 @@ def main():
         field("coffee", typed=True)
         time.sleep(0.9)
         s = sug()
-        first = kinds(s).index("suggested")
-        for _ in range(first + 1):
+        order = s.get("displayOrder", list(range(len(s["offers"]))))
+        ordered_kinds = [s["offers"][i][1] for i in order]
+        target_pos = next(i for i, k in enumerate(ordered_kinds) if k == "suggested")
+        start_pos = next((i for i, k in enumerate(ordered_kinds) if k in ("search", "suggested")), 0)
+        steps = 1 + max(0, target_pos - start_pos)
+        for _ in range(steps):
             w = sug("walk", step=1)
         t.ok("walking onto a row puts its words in the field", w["completed"] == "coffee one", w.get("completed"))
         s = sug("go")

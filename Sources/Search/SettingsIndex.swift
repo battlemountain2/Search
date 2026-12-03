@@ -235,6 +235,10 @@ enum SettingsIndex {
               title: "Keep the card in full screen", detail: "Off, the page goes edge to edge when the window fills the screen",
               keys: ["layout.cardsFullScreen"], words: ["full screen", "fullscreen", "card", "margin", "rounded", "zen", "arc"],
               parent: "layout.cards"),
+        .init(id: "sidebar.floating", group: "window", icon: "rectangle.leftthird.inset.filled",
+              title: "Float the hidden column as a card", detail: "Edge to edge, the hidden column comes out over the page as a rounded card",
+              more: "In Edge to edge mode, when you fold or auto-hide the vertical sidebar, moving the pointer to the edge brings it out as a floating rounded card instead of flat against the edge.",
+              keys: ["sidebar.floating"], words: ["floating island", "float", "column", "sidebar", "card", "edge to edge"], parent: "tabs.layout"),
         .init(id: "zen.borderless", group: "window", icon: "square.dashed",
               title: "Borderless Web Canvas", detail: "Remove hairline separator lines around the web page and between sidebar and canvas",
               keys: ["zen.borderless"], words: ["borderless", "no borders", "clean", "lines", "zen", "minimalist"], parent: "layout.cards"),
@@ -378,6 +382,10 @@ enum SettingsIndex {
               title: "Closing a tab goes back to the one before", detail: "Otherwise you land on the tab beside it",
               more: "The tab you viewed last in this space, as ⌃Tab would take you. The other half of a Split View stays first.",
               keys: ["tabs.closeGoesBack"], words: ["close", "previous tab", "recent"]),
+        .init(id: "tabs.clearKeepsFront", group: "closing", icon: "xmark.circle",
+              title: "Clear keeps the tab you're on", detail: "A first click on Clear closes the tabs behind it, a second that one too",
+              more: "On, Clear over the loose tabs leaves the tab on screen, both halves of a split too, and a second click takes it as well. ⇧⌘T brings what each click closed back.",
+              keys: ["tabs.clearKeepsFront"], words: ["clear", "loose tabs", "keep current", "active tab"]),
         .init(id: "tabs.swipeBackCloses", group: "closing", icon: "xmark.circle",
               title: "Swipe back closes a tab a link opened", detail: "Back to the tab you were on, as Safari and Arc do",
               more: "On the page a link opened in a new tab, with nothing before it, a swipe back shows a cross and closes the tab, then goes to the tab you viewed last. Pages you clicked through in the tab go back as usual first. Only the swipe: a mouse's back button does nothing there, as before.",
@@ -456,11 +464,15 @@ enum SettingsIndex {
               more: "Its suggestions show under the address field. A custom engine can be given one under Search with. Never from a private tab, and never an address.",
               keys: ["search.suggest"], words: ["autocomplete", "suggest"]),
         .init(id: "search.wikipedia", group: "search", icon: "book.closed",
-              title: "Rich search previews", detail: "Use Wikipedia to preview a clearly matched topic as you type",
-              more: "An eligible search is sent to English Wikipedia. Matching topics can show an image from Wikimedia Commons. Private tabs, addresses, and site shortcuts are excluded.",
+              title: "Rich search previews", detail: "Show topic cards and images for matching search suggestions",
+              more: "Eligible searches and a few suggestions from your search engine are sent to English Wikipedia. Matching topics can show an image from Wikimedia Commons or look up the article title on Openverse for a fallback image. Private tabs, addresses, and site shortcuts are excluded.",
               keys: ["search.wikipedia"], words: ["wikipedia", "preview", "rich results"]),
+        .init(id: "search.glass", group: "search", icon: "drop",
+              title: "Glass search bar", detail: "Render the floating search bar and results over translucent glass",
+              more: "Uses Liquid Glass on macOS 26 when available, or frosted glass over the page. Turn off for a crisp opaque search panel.",
+              keys: ["search.glass"], words: ["glass", "liquid glass", "floating", "translucent", "search bar", "panel"]),
         .init(id: "field.top", group: "search", icon: "return",
-              title: "Return takes the top suggestion", detail: "Return goes to the place on top of the list, not a search for what you typed",
+              title: "Return takes the top suggestion", detail: "Highlight the primary search result as you type. Use the arrow keys to move between results.",
               more: "As in Arc's command bar: the first place under the field is picked as you type, so no arrow key is needed. ↑ lets go of it, and Return searches what you typed. An address typed out still goes where it says.",
               keys: ["field.top"], words: ["arc", "enter", "return", "first suggestion", "top hit", "autocomplete", "arrow keys", "command bar"]),
         .init(id: "search.keywords", group: "search", icon: "character.cursor.ibeam",
@@ -894,6 +906,7 @@ enum SettingsIndex {
         case "inspector.dark": return prefs.look != .dark
         case "sidebar.roomy", "sidebar.player", "sidebar.doorsUp", "sidebar.foldButton", "sidebar.narrowIcons": return prefs.sidebar && !prefs.sideIcons
         case "sidebar.hides", "sidebar.slides", "sidebar.topbar", "sidebar.topbarHides", "layout.cards", "pins.list", "pins.asRow": return prefs.sidebar
+        case "sidebar.floating": return prefs.sidebar && !prefs.cards
         case "sidebar.topbarPlacement", "sidebar.topbarMatchesPage": return prefs.sidebar && prefs.zenTopBar
         case "layout.cardsFullScreen", "zen.borderless": return prefs.sidebar && prefs.cards
         case "address.width": return prefs.addressLine && !prefs.sidebar
@@ -934,6 +947,7 @@ enum SettingsIndex {
         case "window.glass.style": return GlassStyle.liquidAvailable ? "Only with Glass on" : "Liquid Glass needs macOS 26"
         case "window.glass.clear", "window.glass.grain": return "With spaces on, in the space's menu › Colour…"
         case "sidebar.topbarPlacement", "sidebar.topbarMatchesPage": return "Only with the top navigation bar on"
+        case "sidebar.floating": return "Only with the tabs down a side in Edge to edge"
         case "sidebar.foldIcons": return "Only with the column down a side and not hidden until the edge"
         case "icloud.erase": return "Only while Sync with iCloud is on"
         case "tabs.clickKeepsName": return "Only with the address bar always shown, and titles in the column or tabs across the top"
@@ -1229,6 +1243,9 @@ extension SettingsIndex {
         case "sidebar.slides":
             guard let on = value as? Bool else { return false }
             prefs.slidesColumn = on
+        case "sidebar.floating":
+            guard let on = value as? Bool else { return false }
+            prefs.floatingColumn = on
         case "profiles.oneWindow":
             guard let on = value as? Bool else { return false }
             prefs.profilesInOneWindow = on
