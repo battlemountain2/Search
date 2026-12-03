@@ -332,8 +332,7 @@ final class Tab: ObservableObject, Identifiable {
     private(set) var built: PageView? {
         didSet {
             contentController = built?.configuration.userContentController
-            let color = built?.themeColor
-            if toolbarThemeColor != color { toolbarThemeColor = color }
+            if built == nil, toolbarThemeColor != nil { toolbarThemeColor = nil }
         }
     }
     /// The page's scripts and rules, kept from when it was built: a web
@@ -341,12 +340,10 @@ final class Tab: ObservableObject, Identifiable {
     /// cost more than everything else done at a link followed.
     private(set) var contentController: WKUserContentController?
 
-    /// Synchronous first-frame toolbar tint update from explicit WebKit
-    /// `themeColor` metadata without prematurely painting system canvas grey
-    /// before the top-strip pixel sample runs.
+    /// Triggers an early top-chrome color check after first paint without
+    /// letting SSR `theme-color` light defaults override dark pages (e.g. YouTube).
     func applyToolbarThemeColorHint() {
-        guard let color = built?.themeColor, color.alphaComponent > 0.85 else { return }
-        if toolbarThemeColor != color { toolbarThemeColor = color }
+        scheduleToolbarThemeRefresh(after: 0.04)
     }
     private var configuration: WKWebViewConfiguration
     let extensionReturn = ExtensionReturnNavigation()
@@ -903,20 +900,18 @@ final class Tab: ObservableObject, Identifiable {
         }
     }
 
-    /// Samples the top-edge background color of the rendered page so `Match Page Color`
-    /// adapts even when sites do not declare `<meta name="theme-color">`.
+    /// Samples the site's top-edge CSS chrome color (skipping `<video>`, `<canvas>`,
+    /// and ambient cinematics layers) before falling back to a snapshot when needed.
     func refreshToolbarThemeColor(retryAfter settleDelay: TimeInterval = 0, force: Bool = false) {
         guard !isBlank, !asleep, let web = built, Shared.prefs.toolbarMatchesPage else {
             if isBlank && toolbarThemeColor != nil { toolbarThemeColor = nil }
             return
         }
+        guard !immersed, web.fullscreenState == .notInFullscreen else { return }
         let now = ProcessInfo.processInfo.systemUptime
         if !force, settleDelay == 0, now - lastColorSampleAt < 0.08, toolbarThemeColor != nil { return }
         lastColorSampleAt = now
 
-        if let explicit = web.themeColor, explicit.alphaComponent > 0.85, toolbarThemeColor == nil {
-            toolbarThemeColor = explicit
-        }
         let width = web.bounds.width
         let height = web.bounds.height
         guard width >= 24, height >= 24 else {
@@ -926,13 +921,50 @@ final class Tab: ObservableObject, Identifiable {
         }
 
         let targetURL = web.url
+        web.evaluateInSearch(Self.topChromeColorScript) { [weak self, weak web] raw in
+            MainActor.assumeIsolated {
+                guard let self, let web, self.built === web, !self.isBlank else { return }
+                guard !self.immersed, web.fullscreenState == .notInFullscreen else { return }
+                if web.url != targetURL {
+                    self.scheduleToolbarThemeRefresh(after: 0.14)
+                    return
+                }
+                if let dict = raw as? [String: Any] {
+                    if dict["fullscreen"] as? Bool == true { return }
+                    if let r = dict["r"] as? Double, let g = dict["g"] as? Double, let b = dict["b"] as? Double {
+                        let color = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
+                        if self.toolbarThemeColor != color { self.toolbarThemeColor = color }
+                        self.scheduleFollowUpColorRefresh(settleDelay: settleDelay, web: web, targetURL: targetURL)
+                        return
+                    }
+                    if dict["videoAtTop"] as? Bool == true {
+                        // A video covers the top strip (scrolled watch page or transition):
+                        // never snapshot the playing video frames; keep site color or page ground.
+                        return
+                    }
+                }
+                self.sampleTopStripSnapshot(web: web, targetURL: targetURL, settleDelay: settleDelay)
+            }
+        }
+    }
+
+    private func scheduleFollowUpColorRefresh(settleDelay: TimeInterval, web: PageView, targetURL: URL?) {
+        guard settleDelay > 0 else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self, weak web] in
+            guard let self, let web, self.built === web, web.url == targetURL else { return }
+            self.refreshToolbarThemeColor(retryAfter: 0, force: true)
+        }
+    }
+
+    private func sampleTopStripSnapshot(web: PageView, targetURL: URL?, settleDelay: TimeInterval) {
         let config = WKSnapshotConfiguration()
         // Use a 48pt band at 128px width so wide windows never round scaled height down to 0px.
-        config.rect = CGRect(x: 0, y: 0, width: width, height: 48)
+        config.rect = CGRect(x: 0, y: 0, width: web.bounds.width, height: 48)
         config.snapshotWidth = 128
         web.takeSnapshot(with: config) { [weak self, weak web] image, _ in
             MainActor.assumeIsolated {
                 guard let self, let web, self.built === web, !self.isBlank else { return }
+                guard !self.immersed, web.fullscreenState == .notInFullscreen else { return }
                 if web.url != targetURL {
                     self.scheduleToolbarThemeRefresh(after: 0.14)
                     return
@@ -943,15 +975,84 @@ final class Tab: ObservableObject, Identifiable {
                 if self.toolbarThemeColor != resolved {
                     self.toolbarThemeColor = resolved
                 }
-                if settleDelay > 0 {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self, weak web] in
-                        guard let self, let web, self.built === web, web.url == targetURL else { return }
-                        self.refreshToolbarThemeColor(retryAfter: 0, force: true)
-                    }
-                }
+                self.scheduleFollowUpColorRefresh(settleDelay: settleDelay, web: web, targetURL: targetURL)
             }
         }
     }
+
+    private static let topChromeColorScript = """
+    (() => {
+      if (document.fullscreenElement || document.webkitFullscreenElement) return { fullscreen: true };
+      const w = window.innerWidth || 0;
+      if (w < 24) return null;
+      const isMedia = el => {
+        if (!el) return false;
+        const tag = (el.tagName || '').toUpperCase();
+        if (tag === 'VIDEO' || tag === 'CANVAS') return true;
+        const id = (el.id || '').toLowerCase();
+        if (id === 'cinematics' || id === 'movie_player' || id.indexOf('video-player') >= 0) return true;
+        const cls = typeof el.className === 'string' ? el.className : '';
+        return cls.indexOf('html5-video') >= 0 || cls.indexOf('video-stream') >= 0;
+      };
+      const parseRGB = s => {
+        if (!s || s === 'transparent') return null;
+        const m = s.match(/rgba?\\(\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)\\s*,\\s*(\\d+(?:\\.\\d+)?)(?:\\s*,\\s*(\\d+(?:\\.\\d+)?))?\\s*\\)/);
+        if (!m) return null;
+        const a = m[4] !== undefined ? parseFloat(m[4]) : 1;
+        return { r: parseFloat(m[1]), g: parseFloat(m[2]), b: parseFloat(m[3]), a: a };
+      };
+      const pageGround = () => {
+        for (const root of [document.querySelector('ytd-app'), document.body, document.documentElement]) {
+          if (!root) continue;
+          const c = parseRGB(getComputedStyle(root).backgroundColor);
+          if (c && c.a >= 0.85) return { r: c.r / 255, g: c.g / 255, b: c.b / 255 };
+        }
+        return null;
+      };
+      const videoAtTop = (() => {
+        const videos = document.getElementsByTagName('video');
+        for (let i = 0; i < videos.length; i++) {
+          const r = videos[i].getBoundingClientRect();
+          if (r.width >= 40 && r.height >= 40 && r.top < 48 && r.bottom > 0) return true;
+        }
+        return false;
+      })();
+      const pts = [8, Math.round(w * 0.2), Math.round(w * 0.8), Math.max(8, w - 8)];
+      const picks = [];
+      let sawMediaOrGradient = false;
+      for (let i = 0; i < pts.length; i++) {
+        let el = document.elementFromPoint(pts[i], 3);
+        while (el && el.nodeType === 1) {
+          if (isMedia(el)) { sawMediaOrGradient = true; el = el.parentElement; continue; }
+          const cs = getComputedStyle(el);
+          if (cs.backgroundImage && cs.backgroundImage !== 'none') {
+            sawMediaOrGradient = true;
+            break;
+          }
+          const c = parseRGB(cs.backgroundColor);
+          if (c && c.a >= 0.88) { picks.push(c); break; }
+          el = el.parentElement;
+        }
+      }
+      if (picks.length >= 2) {
+        const buckets = {};
+        let bestKey = null, best = null;
+        for (let i = 0; i < picks.length; i++) {
+          const c = picks[i];
+          const key = (Math.round(c.r / 12) << 10) | (Math.round(c.g / 12) << 5) | Math.round(c.b / 12);
+          if (!buckets[key]) buckets[key] = { r: 0, g: 0, b: 0, count: 0 };
+          buckets[key].r += c.r; buckets[key].g += c.g; buckets[key].b += c.b; buckets[key].count += 1;
+          if (!best || buckets[key].count > best.count) { best = buckets[key]; bestKey = key; }
+        }
+        if (best && best.count >= 2) {
+          return { r: best.r / best.count / 255, g: best.g / best.count / 255, b: best.b / best.count / 255 };
+        }
+      }
+      if (videoAtTop) return pageGround() || { videoAtTop: true };
+      if (sawMediaOrGradient) return { snapshot: true };
+      return pageGround() || { snapshot: true };
+    })();
+    """
 
     private static func dominantTopStripColor(from image: NSImage?) -> NSColor? {
         guard let cg = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
@@ -1453,9 +1554,6 @@ final class Tab: ObservableObject, Identifiable {
                     guard let self else { return }
                     let color = self.built?.themeColor
                     if Shared.prefs.toolbarMatchesPage {
-                        if let color, self.toolbarThemeColor == nil {
-                            self.toolbarThemeColor = color
-                        }
                         self.scheduleToolbarThemeRefresh(after: 0.18)
                     } else if let color {
                         if self.toolbarThemeColor != color { self.toolbarThemeColor = color }

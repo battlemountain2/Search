@@ -640,7 +640,7 @@ enum LiveCards {
         let directorID = values("P57").compactMap { $0["id"] as? String }.first
         let directorName = directorID != nil ? await fetchWikidataLabel(id: directorID!) : nil
         let poster = await mediaPosterArtwork(for: film.label, entity: "movie")
-        var detail = [directorName, dates.min().map { "Released \($0)" }, duration.map { "\($0) min" }].compactMap { $0 }
+        let detail = [directorName, dates.min().map { "Released \($0)" }, duration.map { "\($0) min" }].compactMap { $0 }
         if detail.isEmpty { return nil }
         var card = linkedCard(film.label, detail: detail.joined(separator: " · "), url: link, source: "Wikidata · Film", icon: "film.fill")
         if let poster { card.answerMeta?.artwork = poster.bytes }

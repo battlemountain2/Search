@@ -77,6 +77,7 @@ enum YouTubeAds {
     /// Lightweight CSS + fullscreen-exit guard for YouTube: skips heavy
     /// ambient cinematics canvas transitions and briefly freezes Polymer layout
     /// animations across `fullscreenchange` so exiting fullscreen never stalls.
+    @MainActor
     static func theaterPolishScript(for host: String?) -> WKUserScript? {
         guard let host, ["youtube.com", "www.youtube.com", "m.youtube.com"].contains(host) else { return nil }
         let css = """
