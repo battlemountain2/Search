@@ -94,9 +94,10 @@ final class Browser: NSObject, ObservableObject {
             }
             guard oldValue != activeID else { return }
             cancelSuggestionEnrichment()
+            tabs.first { $0.id == oldValue }?.cancelToolbarThemeRefresh()
             if let id = activeID, let next = tabs.first(where: { $0.id == id }) {
                 if next.autoMuted { next.setMuted(false, auto: false) }
-                if prefs.toolbarMatchesPage { next.refreshToolbarThemeColor(retryAfter: 0) }
+                if prefs.toolbarMatchesPage { next.scheduleToolbarThemeRefresh(after: 0.08) }
             }
             resetSplitBookmarksBarIfNeeded()
             cameFrom = (oldValue, ProcessInfo.processInfo.systemUptime)
@@ -3841,9 +3842,9 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async {
                     guard let self else { return }
                     if on {
-                        for tab in self.tabs where self.visibleTabIDs.contains(tab.id) {
-                            tab.refreshToolbarThemeColor(retryAfter: 0)
-                        }
+                        self.active?.scheduleToolbarThemeRefresh(after: 0.08)
+                    } else {
+                        self.active?.cancelToolbarThemeRefresh()
                     }
                 }
             }
@@ -5922,31 +5923,60 @@ final class Browser: NSObject, ObservableObject {
     }
 
     private var lastTidy: (space: UUID, batch: UUID)?
+    private var checkingTidy = false
 
     private var tidyCandidates: [Tab] {
         let splitTabs = Set(splits.flatMap(\.tabs))
         return tabs.filter { tab in
             tab.id != activeID && tab.id != floating && tab.pin == nil && tab.name == nil &&
             !tab.bench && !tab.shy && !tab.keepAwake && !tab.hasMedia && tab.draft.isEmpty &&
-            !splitTabs.contains(tab.id) && group(of: tab) == nil && tab.address != nil
+            !splitTabs.contains(tab.id) && tab.address != nil && stays(because: tab) == nil
         }
     }
 
-    var canTidySpace: Bool { !tidyCandidates.isEmpty }
+    var canTidySpace: Bool { !checkingTidy && !tidyCandidates.isEmpty }
 
     var canUndoTidySpace: Bool {
         guard let lastTidy, lastTidy.space == spaceID else { return false }
         return ghosts.last?.batch == lastTidy.batch
     }
 
-    func tidySpace() {
-        let going = tidyCandidates
-        guard !going.isEmpty else { return }
-        closingTogether(.tabs) { batch in
-            lastTidy = (spaceID, batch)
-            for tab in going { close(tab) }
+    func tidySpace(then done: (() -> Void)? = nil) {
+        guard !checkingTidy else { done?(); return }
+        let candidates = tidyCandidates
+        guard !candidates.isEmpty else { done?(); return }
+        let space = spaceID
+        checkingTidy = true
+        let checks = DispatchGroup()
+        var checked: [(tab: Tab, generation: UInt64, web: PageView?, url: URL?)] = []
+        for tab in candidates {
+            let current = (tab, tab.documentGeneration, tab.built, tab.address)
+            checks.enter()
+            tab.unsaved { unsaved in
+                if !unsaved { checked.append(current) }
+                checks.leave()
+            }
         }
-        announce(going.count == 1 ? "Tidied 1 tab" : "Tidied \(going.count) tabs")
+        checks.notify(queue: .main) { [weak self] in
+            defer { done?() }
+            guard let self else { return }
+            checkingTidy = false
+            guard spaceID == space else { return }
+            let stillEligible = Set(tidyCandidates.map(\.id))
+            let safe = Set(checked.compactMap { item -> Tab.ID? in
+                guard stillEligible.contains(item.tab.id),
+                      item.tab.documentGeneration == item.generation, item.tab.built === item.web,
+                      item.tab.address == item.url, item.web?.draftFrames.isEmpty != false else { return nil }
+                return item.tab.id
+            })
+            let going = tabs.filter { safe.contains($0.id) }
+            guard !going.isEmpty else { return }
+            closingTogether(.tabs) { batch in
+                self.lastTidy = (space, batch)
+                for tab in going.reversed() { self.close(tab) }
+            }
+            announce(going.count == 1 ? "Tidied 1 tab" : "Tidied \(going.count) tabs")
+        }
     }
 
     func undoTidySpace() {
@@ -8148,6 +8178,9 @@ final class Browser: NSObject, ObservableObject {
 
     func prepare(_ tab: Tab) {
         tab.delegate = self
+        tab.isToolbarColorVisible = { [weak self] tab in
+            self?.activeID == tab.id && self?.shut == false && self?.tucked == false
+        }
         // What this window listens to in the tab goes with the tab, not with
         // the window: kept in the window's own set, every tab closed over a
         // week of use left its sinks behind, and a tab moved to another window
@@ -8867,14 +8900,16 @@ final class Browser: NSObject, ObservableObject {
                   self.activeID == tab,
                   self.fieldShowing,
                   LiveCards.questionKey(for: self.typed) == key else { return }
-            let alreadyShown = self.offers.contains { $0.kind == .answer && $0.key == card.key }
-            guard !alreadyShown else { return }
-            if let firstSearch = self.offers.firstIndex(where: { $0.kind == .search }) {
-                self.offers.insert(card, at: self.offers.index(after: firstSearch))
-            } else {
-                self.offers.append(card)
-            }
+            self.showLiveCard(card)
         }
+    }
+
+    func showLiveCard(_ card: Suggestion) {
+        guard !offers.contains(where: { $0.kind == .answer && $0.key == card.key }) else { return }
+        var updated = offers
+        let index = updated.firstIndex { $0.kind == .search }.map { $0 + 1 } ?? updated.endIndex
+        updated.insert(card, at: index)
+        replaceOffersKeepingPick(updated)
     }
 
     func wikipediaQuestion(for typed: String) -> URL? {
@@ -9951,6 +9986,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         cancelDisplay(for: webView)
+        anyTab(for: webView)?.cancelToolbarThemeRefresh()
         // What the page behind asked and is still waiting to ask goes with
         // the page: shown later, it would pass for the next page's question.
         if let tab = anyTab(for: webView) ?? (peekTab?.built === webView ? peekTab : nil),
@@ -10937,18 +10973,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // Dark pages: a page's first frame is what it looks like.
         if let tab = tab(for: webView) {
             duskLook(tab)
-            // Keep first-frame toolbar tint synchronous from WebKit metadata;
-            // defer the offscreen top-strip snapshot until didFinish so page load
-            // does not stall taking an extra GPU readback mid-render.
-            if prefs.toolbarMatchesPage {
-                tab.applyToolbarThemeColorHint()
-            }
-        }
-    }
-
-    func webView(_ webView: WKWebView, didCommitSameDocumentNavigation navigation: WKNavigation!) {
-        if prefs.toolbarMatchesPage, let tab = anyTab(for: webView) {
-            tab.scheduleToolbarThemeRefresh(after: 0.12, followUp: 0.65)
+            tab.scheduleToolbarThemeRefresh(after: 0.04, allowsSnapshot: false)
         }
     }
 
@@ -10961,7 +10986,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         // And again once it has all come in, for a page that drew its look
         // late, or never had a first frame to say so.
         duskLook(tab)
-        if prefs.toolbarMatchesPage { tab.refreshToolbarThemeColor(retryAfter: 0.15) }
+        tab.scheduleToolbarThemeRefresh(after: 0.14, followUp: 0.45)
         PWA.detect(for: tab)
         // The find bar still open over a page that has just come in: look
         // for the same words on it.

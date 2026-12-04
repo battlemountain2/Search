@@ -1,3 +1,4 @@
+import os
 import SwiftUI
 import WebKit
 
@@ -566,6 +567,13 @@ final class StageView: NSView {
         }
     }
 
+    func fullscreenPageReturned(_ page: WKWebView) {
+        guard page.superview === self else { return }
+        // A page can return behind another tab at exactly the stage's size.
+        // It still needs to be removed or held for its call.
+        if page !== wanted || page.frame != bounds { needsLayout = true }
+    }
+
     private func settle() {
         // A video filling the screen has its page lent to WebKit's own
         // window, with a placeholder left here in its place. The chrome
@@ -637,6 +645,9 @@ final class StageView: NSView {
 
     private func placeWanted() {
         guard let wanted, window != nil else { return }
+        if wanted.superview !== self || wanted.frame != bounds {
+            os_signpost(.event, log: fullscreenLog, name: "Stage page placement")
+        }
         let docked = inspecting
         if wanted.superview === self, wanted.alphaValue == 0, wanted !== parting,
            (wanted as? PageView)?.unpainted != true {

@@ -6,6 +6,7 @@ let package = Package(
     platforms: [.macOS(.v14)],
     products: [
         .executable(name: "Search", targets: ["Search"]),
+        .executable(name: "PWARunner", targets: ["PWARunner"]),
         // A developer tools package: downloaded on request, never in the
         // app (build.sh devtools, DevToolsPackages.swift).
         .library(name: "DevToolsLite", type: .dynamic, targets: ["DevToolsLite"]),
@@ -36,9 +37,10 @@ let package = Package(
             exclude: ["package.json"],
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
+        .target(name: "ShieldCore"),
         .executableTarget(
             name: "Search",
-            dependencies: ["SearchPluginAPI"],
+            dependencies: ["SearchPluginAPI", "ShieldCore"],
             path: "Sources/Search",
             // Same reasoning as the canvas app next door: the whole interface is
             // main-thread by nature, and Swift 6's strict isolation buys nothing
@@ -47,6 +49,7 @@ let package = Package(
         ),
         .executableTarget(
             name: "PWARunner",
+            dependencies: ["ShieldCore"],
             path: "Sources/PWARunner",
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),

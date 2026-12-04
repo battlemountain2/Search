@@ -118,7 +118,9 @@ final class TabCloseTests: XCTestCase {
         awake.keepAwake = true
         browser.showRow([first, active, named, second, awake], active: active.id)
         let addresses = browser.tabs.map(\.address)
-        browser.tidySpace()
+        let finished = expectation(description: "Tidy completed")
+        browser.tidySpace { finished.fulfill() }
+        wait(for: [finished], timeout: 2)
         XCTAssertEqual(browser.tabs.map(\.id), [active.id, named.id, awake.id])
         XCTAssertTrue(browser.canUndoTidySpace)
         browser.undoTidySpace()

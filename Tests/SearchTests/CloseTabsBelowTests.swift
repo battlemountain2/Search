@@ -237,6 +237,34 @@ final class CloseTabsBelowTests: XCTestCase {
         }
     }
 
+    func testTidyRechecksSelectionAndPreservesBusyTabs() {
+        withBrowser { browser, tabs in
+            browser.select(tabs[0])
+            tabs[2].keepAwake = true
+            let finished = expectation(description: "Tidy completed")
+            browser.tidySpace { finished.fulfill() }
+            browser.select(tabs[1])
+            wait(for: [finished], timeout: 2)
+
+            XCTAssertEqual(browser.tabs.map(\.id), tabs.prefix(3).map(\.id))
+            XCTAssertTrue(browser.canUndoTidySpace)
+            browser.undoTidySpace()
+            XCTAssertEqual(browser.tabs.compactMap(\.address), tabs.compactMap(\.address))
+        }
+    }
+
+    func testLiveCardInsertionPreservesPickedRow() {
+        withBrowser { browser, _ in
+            let search = Suggestion(key: "weather abq", title: "", url: URL(string: "https://example.com/search")!, kind: .search)
+            let chosen = Suggestion(key: "forecast", title: "", url: URL(string: "https://example.com/forecast")!, kind: .suggested)
+            let card = Suggestion(key: "Clear", title: "", url: URL(string: "https://example.com/card")!, kind: .answer)
+            browser.offers = [search, chosen]
+            browser.picked = 1
+            browser.showLiveCard(card)
+            XCTAssertEqual(browser.picked.map { browser.offers[$0].id }, chosen.id)
+        }
+    }
+
     private func withBrowser(count: Int = 4, _ body: (Browser, [Tab]) throws -> Void) rethrows {
         _ = NSApplication.shared
         NSApp.setActivationPolicy(.prohibited)

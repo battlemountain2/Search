@@ -268,7 +268,12 @@ final class WikipediaPreviewTests: XCTestCase {
         XCTAssertEqual(norm.stateHint, "NM")
         XCTAssertEqual(LiveCards.questionKey(for: "time in tokyo"), "tz:tokyo")
         XCTAssertEqual(LiveCards.questionKey(for: "book dune"), "book:dune")
-        XCTAssertEqual(LiveCards.questionKey(for: "9780441172719"), "book:isbn:9780441172719")
+        XCTAssertNil(LiveCards.questionKey(for: "9780441172719"))
+        XCTAssertNil(LiveCards.questionKey(for: "202 555 0100"))
+        XCTAssertNil(LiveCards.questionKey(for: "isbn 9780441172718"))
+        XCTAssertEqual(LiveCards.questionKey(for: "ISBN 978-0-441-17271-9"), "book:isbn:9780441172719")
+        XCTAssertEqual(LiveCards.questionKey(for: "isbn 0-8044-2957-X"), "book:isbn:080442957x")
+        XCTAssertFalse(EngineSuggest.sendable("isbn 9780441172719"))
         XCTAssertNil(LiveCards.questionKey(for: "swift documentation time"))
         XCTAssertNil(LiveCards.questionKey(for: "react api docs"))
     }

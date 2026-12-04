@@ -1,4 +1,5 @@
 import CryptoKit
+import ShieldCore
 import WebKit
 
 // The ad blocker. Prepared at launch so pages start lighter, combining a
@@ -105,19 +106,14 @@ final class Shield: ObservableObject {
     }
 
     /// Third parties whose only job is to watch, fingerprint, serve ads, or push popunders.
-    private static let unwanted = [
+    private static let unwanted = ShieldCore.thirdPartyAdDomains + [
         // Google & Meta ad / analytics stack
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "googletagservices.com", "google-analytics.com", "googletagmanager.com",
-        "adservice.google.com", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
         "connect.facebook.net", "ads-twitter.com", "analytics.twitter.com",
         "analytics.tiktok.com", "ads.tiktok.com", "ads.linkedin.com", "snapads.com",
         "ads.pinterest.com", "ads.reddit.com", "alb.reddit.com",
         // Major ad exchanges, DSPs, SSPs & header bidding
-        "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net",
-        "taboola.com", "outbrain.com", "rubiconproject.com", "pubmatic.com",
-        "openx.net", "casalemedia.com", "smartadserver.com", "sharethrough.com",
-        "indexww.com", "bidswitch.net", "33across.com", "teads.tv", "moatads.com",
+        "casalemedia.com", "sharethrough.com",
+        "indexww.com", "bidswitch.net", "33across.com", "teads.tv",
         "adroll.com", "adform.net", "adform.com", "adtech.de", "adtechus.com",
         "advertising.com", "bidtellect.com", "connatix.com", "doubleverify.com",
         "everesttech.net", "flashtalking.com", "gumgum.com", "innovid.com",
@@ -129,7 +125,7 @@ final class Shield: ObservableObject {
         "yieldlab.net", "contextweb.com", "pubnation.com", "ezoic.net",
         "adlightning.com", "thetradedesk.com", "smaato.net", "inmobi.com",
         // Analytics, session replay, telemetry, fingerprinting & attribution
-        "scorecardresearch.com", "quantserve.com", "quantcount.com", "chartbeat.com",
+        "quantserve.com", "quantcount.com", "chartbeat.com",
         "hotjar.com", "mouseflow.com", "fullstory.com", "clarity.ms", "logrocket.com",
         "mixpanel.com", "amplitude.com", "segment.com", "segment.io", "heap.io",
         "heapanalytics.com", "branch.io", "appsflyer.com", "adjust.com", "kochava.com",
@@ -182,22 +178,13 @@ final class Shield: ObservableObject {
     }
 
     static func networkFilter(for domain: String) -> String {
-        let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
-        return "^https?://([^/]+\\.)?\(escaped)[:/]"
+        ShieldCore.networkFilter(for: domain)
     }
 
     func compile() {
         guard list == nil, !preparing else { return }
         trouble = nil
-        var rules: [[String: Any]] = Shield.unwanted.map { domain in
-            [
-                "trigger": [
-                    "url-filter": Shield.networkFilter(for: domain),
-                    "load-type": ["third-party"],
-                ],
-                "action": ["type": "block"],
-            ]
-        }
+        var rules = ShieldCore.thirdPartyRules(for: Shield.unwanted)
         rules.append([
             "trigger": ["url-filter": ".*"],
             "action": ["type": "css-display-none", "selector": Shield.slots.joined(separator: ", ")],

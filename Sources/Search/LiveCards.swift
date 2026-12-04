@@ -74,12 +74,11 @@ enum LiveCards {
     @MainActor private static var cardCache: [String: (at: Date, card: Suggestion)] = [:]
 
     static func questionKey(for typed: String) -> String? {
-        guard EngineSuggest.sendable(typed) else { return nil }
-        return parseIntent(typed)?.key
+        allowedIntent(for: typed)?.key
     }
 
     static func fetch(for typed: String, fallbackSearchURL: URL) async -> Suggestion? {
-        guard EngineSuggest.sendable(typed), let intent = parseIntent(typed) else { return nil }
+        guard let intent = allowedIntent(for: typed) else { return nil }
         let cacheKey = intent.key
         if let cached = await cachedCard(for: cacheKey, fallbackURL: fallbackSearchURL) {
             return cached
@@ -118,9 +117,8 @@ enum LiveCards {
         case .nasaImage(let query):
             fetched = await fetchNASAImage(query, fallbackURL: fallbackSearchURL)
         }
-        if let fetched {
-            await storeCachedCard(fetched, for: cacheKey)
-        }
+        if let fetched, case .timezone = intent { return fetched }
+        if let fetched { await storeCachedCard(fetched, for: cacheKey) }
         return fetched
     }
 
@@ -162,6 +160,12 @@ enum LiveCards {
         if let fiat = currencyAliases[low] { return fiat }
         if coinIDs[low] != nil { return low }
         return nil
+    }
+
+    private static func allowedIntent(for typed: String) -> Intent? {
+        if let isbn = explicitISBN(typed) { return .book("isbn:\(isbn)") }
+        guard EngineSuggest.sendable(typed) else { return nil }
+        return parseIntent(typed)
     }
 
     private static func parseIntent(_ raw: String) -> Intent? {
@@ -562,13 +566,22 @@ enum LiveCards {
         guard !Task.isCancelled else { return nil }
         var request = URLRequest(url: imageURL, timeoutInterval: 3)
         request.setValue("image/jpeg,image/png,image/webp", forHTTPHeaderField: "Accept")
-        guard let (bytes, response) = try? await EngineSuggest.previewSession.data(for: request),
+        let session = allowRedirectHostSuffix.map { EngineSuggest.previewImageSession(archive: $0) } ?? EngineSuggest.previewSession
+        let limit = 256 * 1024
+        guard let (stream, response) = try? await session.bytes(for: request),
               let reply = response as? HTTPURLResponse, reply.statusCode == 200,
+              reply.url?.scheme == "https", reply.expectedContentLength <= Int64(limit),
               let finalHost = reply.url?.host?.lowercased(),
               finalHost == imageURL.host?.lowercased()
                 || (allowRedirectHostSuffix.map { finalHost == $0 || finalHost.hasSuffix("." + $0) } ?? false),
-              ["image/jpeg", "image/png", "image/webp"].contains(reply.mimeType ?? ""),
-              bytes.count <= 256 * 1024 else { return nil }
+              ["image/jpeg", "image/png", "image/webp"].contains(reply.mimeType ?? "") else { return nil }
+        var bytes = Data()
+        do {
+            for try await byte in stream {
+                guard bytes.count < limit else { return nil }
+                bytes.append(byte)
+            }
+        } catch { return nil }
         return WikipediaPreview.ImageCredit(
             bytes: bytes, artist: artist, license: license, licenseURL: nil,
             source: source, originalSource: imageURL
@@ -909,24 +922,30 @@ enum LiveCards {
             let country: String?
             let country_code: String?
             let admin1: String?
+            let timezone: String?
         }
         let results: [Place]?
     }
 
+    private static let stateAbbreviations: [String: String] = [
+        "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA",
+        "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE", "Florida": "FL", "Georgia": "GA",
+        "Hawaii": "HI", "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA",
+        "Kansas": "KS", "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD",
+        "Massachusetts": "MA", "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS", "Missouri": "MO",
+        "Montana": "MT", "Nebraska": "NE", "Nevada": "NV", "New Hampshire": "NH", "New Jersey": "NJ",
+        "New Mexico": "NM", "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH",
+        "Oklahoma": "OK", "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC",
+        "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX", "Utah": "UT", "Vermont": "VT",
+        "Virginia": "VA", "Washington": "WA", "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY"
+    ]
+
     static func stateAbbrev(_ admin1: String) -> String? {
-        let map: [String: String] = [
-            "Alabama": "AL", "Alaska": "AK", "Arizona": "AZ", "Arkansas": "AR", "California": "CA",
-            "Colorado": "CO", "Connecticut": "CT", "Delaware": "DE", "Florida": "FL", "Georgia": "GA",
-            "Hawaii": "HI", "Idaho": "ID", "Illinois": "IL", "Indiana": "IN", "Iowa": "IA",
-            "Kansas": "KS", "Kentucky": "KY", "Louisiana": "LA", "Maine": "ME", "Maryland": "MD",
-            "Massachusetts": "MA", "Michigan": "MI", "Minnesota": "MN", "Mississippi": "MS", "Missouri": "MO",
-            "Montana": "MT", "Nebraska": "NE", "Nevada": "NV", "New Hampshire": "NH", "New Jersey": "NJ",
-            "New Mexico": "NM", "New York": "NY", "North Carolina": "NC", "North Dakota": "ND", "Ohio": "OH",
-            "Oklahoma": "OK", "Oregon": "OR", "Pennsylvania": "PA", "Rhode Island": "RI", "South Carolina": "SC",
-            "South Dakota": "SD", "Tennessee": "TN", "Texas": "TX", "Utah": "UT", "Vermont": "VT",
-            "Virginia": "VA", "Washington": "WA", "West Virginia": "WV", "Wisconsin": "WI", "Wyoming": "WY"
-        ]
-        return map[admin1]
+        stateAbbreviations[admin1]
+    }
+
+    static func isUSStateAbbreviation(_ candidate: String) -> Bool {
+        stateAbbreviations.values.contains(candidate)
     }
 
     private struct ForecastResponse: Decodable {

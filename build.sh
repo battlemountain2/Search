@@ -191,7 +191,11 @@ if [ "$STEP" = "devtools" ]; then
 fi
 
 swift build "${SWIFTFLAGS[@]}" --product Search
-BINARY="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)/Search"
+swift build "${SWIFTFLAGS[@]}" --product PWARunner
+BIN_PATH="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)"
+BINARY="$BIN_PATH/Search"
+PWARUNNER_BIN="$BIN_PATH/PWARunner"
+[ "$(lipo -archs "$PWARUNNER_BIN")" = "$ARCH" ] || { echo "$PWARUNNER_BIN is not a $ARCH binary" >&2; exit 1; }
 [ "$(lipo -archs "$BINARY")" = "$ARCH" ] || { echo "$BINARY is not a $ARCH binary" >&2; exit 1; }
 
 rm -rf "$APP"
@@ -214,13 +218,10 @@ mv "$APP/Contents/MacOS/$NAME.sdk" "$APP/Contents/MacOS/$NAME"
 cp Search.sdef "$APP/Contents/Resources/"
 
 # Standalone PWA Runner template for installed Progressive Web Apps (PWAInstaller.swift)
-PWARUNNER_BIN="$(swift build "${SWIFTFLAGS[@]}" --show-bin-path)/PWARunner"
-if [ -f "$PWARUNNER_BIN" ]; then
-  cp "$PWARUNNER_BIN" "$APP/Contents/Resources/PWARunner"
-  vtool -set-build-version macos "$MINIMUM" "$SDK" -replace \
-    -output "$APP/Contents/Resources/PWARunner.sdk" "$APP/Contents/Resources/PWARunner"
-  mv "$APP/Contents/Resources/PWARunner.sdk" "$APP/Contents/Resources/PWARunner"
-fi
+cp "$PWARUNNER_BIN" "$APP/Contents/Resources/PWARunner"
+vtool -set-build-version macos "$MINIMUM" "$SDK" -replace \
+  -output "$APP/Contents/Resources/PWARunner.sdk" "$APP/Contents/Resources/PWARunner"
+mv "$APP/Contents/Resources/PWARunner.sdk" "$APP/Contents/Resources/PWARunner"
 
 # Symbols stay out of the app. The linker leaves every function's name and a
 # map back to the source in the binary — 15,000 entries, more than half of

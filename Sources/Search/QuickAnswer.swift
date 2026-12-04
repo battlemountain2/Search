@@ -239,7 +239,7 @@ enum QuickAnswer {
         options: [.caseInsensitive]
     )
 
-    private static func resolveTimeZone(_ name: String) -> TimeZone? {
+    static func resolveTimeZone(_ name: String) -> TimeZone? {
         let clean = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let id = cityTimeZones[clean], let tz = TimeZone(identifier: id) { return tz }
         return TimeZone(abbreviation: clean.uppercased())

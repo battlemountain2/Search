@@ -86,9 +86,9 @@ enum YouTubeAds {
             transition: none !important;
             animation: none !important;
         }
-        html.__search-fs-settling *,
-        html.__search-fs-settling *::before,
-        html.__search-fs-settling *::after {
+        html.__search-fs-settling ytd-watch-flexy #player,
+        html.__search-fs-settling ytd-watch-flexy #movie_player,
+        html.__search-fs-settling ytd-watch-flexy #cinematics {
             transition: none !important;
             animation: none !important;
         }
@@ -108,8 +108,13 @@ enum YouTubeAds {
             const settle = () => {
                 const root = document.documentElement;
                 if (!root) return;
-                root.classList.add('__search-fs-settling');
                 if (settleTimer) clearTimeout(settleTimer);
+                if (document.fullscreenElement || document.webkitFullscreenElement) {
+                    root.classList.remove('__search-fs-settling');
+                    settleTimer = null;
+                    return;
+                }
+                root.classList.add('__search-fs-settling');
                 settleTimer = setTimeout(() => {
                     root.classList.remove('__search-fs-settling');
                     settleTimer = null;

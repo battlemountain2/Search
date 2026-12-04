@@ -1,6 +1,7 @@
 import SwiftUI
 import AppKit
 import Combine
+import os
 
 // A window, a row of titles, and a field. Typing an address gets you a page;
 // there is nothing else to learn and nothing else to press.
@@ -1530,6 +1531,7 @@ struct ContentView: View {
     /// and on its own curve, they resized the page four or five times on the
     /// way back from a YouTube video.
     private func immersing() {
+        os_signpost(.event, log: fullscreenLog, name: "Restore window chrome")
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) {

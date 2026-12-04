@@ -23,16 +23,11 @@ extension LiveCards {
             if city.count >= 2, !excluded.contains(city.lowercased()) { return .timezone(city: city) }
         }
 
-        // Books & ISBNs ("book dune", "dune book", "isbn 9780441172719", "9780441172719")
-        let strippedISBN = trimmed.replacingOccurrences(of: "-", with: "").replacingOccurrences(of: " ", with: "")
-        if (strippedISBN.count == 10 || strippedISBN.count == 13) && strippedISBN.dropLast().allSatisfy(\.isNumber)
-            && (strippedISBN.last?.isNumber == true || strippedISBN.last?.lowercased() == "x") {
-            return .book("isbn:\(strippedISBN)")
-        }
-        for prefix in ["book ", "novel ", "isbn "] {
+        // Book titles. An ISBN needs an explicit prefix and a valid checksum.
+        for prefix in ["book ", "novel "] {
             if low.hasPrefix(prefix) {
                 let q = String(trimmed.dropFirst(prefix.count)).trimmingCharacters(in: .whitespaces)
-                if q.count >= 2 { return .book(prefix == "isbn " ? "isbn:\(q.replacingOccurrences(of: "-", with: ""))" : q) }
+                if q.count >= 2 { return .book(q) }
             }
         }
         for suffix in [" book", " novel"] where low.hasSuffix(suffix) && words.count >= 2 {
@@ -42,11 +37,30 @@ extension LiveCards {
 
         // Space / NASA Imagery (explicit prefix only)
         if low == "apod" || low == "nasa apod" || low == "astronomy picture of the day" {
-            return .nasaImage("galaxy nebula")
+            return nil
         }
         if low.hasPrefix("nasa "), words.count >= 2 {
             let q = String(trimmed.dropFirst("nasa ".count)).trimmingCharacters(in: .whitespaces)
             if q.count >= 2 { return .nasaImage(q) }
+        }
+        return nil
+    }
+
+    static func explicitISBN(_ typed: String) -> String? {
+        let text = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard text.count <= EngineSuggest.longest, text.lowercased().hasPrefix("isbn ") else { return nil }
+        let raw = text.dropFirst(5)
+        guard raw.allSatisfy({ $0.isASCII && ($0.isNumber || "xX -".contains($0)) }) else { return nil }
+        let isbn = raw.filter { $0 != " " && $0 != "-" }.uppercased()
+        let digits = isbn.compactMap(\.wholeNumberValue)
+        if isbn.count == 13, digits.count == 13, isbn.hasPrefix("978") || isbn.hasPrefix("979") {
+            let sum = digits.enumerated().reduce(0) { $0 + $1.element * ($1.offset.isMultiple(of: 2) ? 1 : 3) }
+            return sum.isMultiple(of: 10) ? isbn : nil
+        }
+        if isbn.count == 10, isbn.dropLast().allSatisfy(\.isNumber),
+           let check = isbn.last.flatMap({ $0 == "X" ? 10 : $0.wholeNumberValue }) {
+            let sum = digits.prefix(9).enumerated().reduce(check) { $0 + $1.element * (10 - $1.offset) }
+            return sum.isMultiple(of: 11) ? isbn : nil
         }
         return nil
     }
@@ -131,30 +145,66 @@ extension LiveCards {
         }
     }
 
-    static func parseMusicBrainzAlbum(_ data: Data, matching term: String) -> (id: String, title: String, artist: String?, year: String?, kind: String?)? {
-        guard let decoded = try? JSONDecoder().decode(MBReleaseGroupResponse.self, from: data) else { return nil }
-        let match = decoded.releaseGroups.first {
-            $0.title.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-        } ?? decoded.releaseGroups.first
-        guard let match,
-              match.id.range(of: #"^[0-9a-fA-F-]{36}$"#, options: .regularExpression) != nil,
-              match.title.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame else {
-            return nil
+    typealias MusicBrainzAlbum = (id: String, title: String, artist: String?, year: String?, kind: String?)
+
+    @MainActor private static var albumCache: [String: (Date, MusicBrainzAlbum?)] = [:]
+    @MainActor private static var albumRequest: (key: String, task: Task<MusicBrainzAlbum?, Never>)?
+    @MainActor private static var nextAlbumRequest: ContinuousClock.Instant?
+
+    @MainActor
+    private static func musicBrainzAlbum(_ term: String) async -> MusicBrainzAlbum? {
+        guard !Task.isCancelled else { return nil }
+        let key = term.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if let (at, album) = albumCache[key], Date().timeIntervalSince(at) < (album == nil ? 60 : 600) { return album }
+        if let running = albumRequest {
+            guard running.key == key else { return nil }
+            return await running.task.value
         }
+        let now = ContinuousClock.now
+        if let nextAlbumRequest, now < nextAlbumRequest { return nil }
+        nextAlbumRequest = now.advanced(by: .seconds(1))
+        let task = Task<MusicBrainzAlbum?, Never> {
+            defer { albumRequest = nil }
+            var parts = URLComponents(string: "https://musicbrainz.org/ws/2/release-group")!
+            let escaped = term.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+            parts.queryItems = [
+                URLQueryItem(name: "query", value: "releasegroup:\"\(escaped)\""),
+                URLQueryItem(name: "limit", value: "5"),
+                URLQueryItem(name: "fmt", value: "json"),
+            ]
+            guard let url = parts.url, let (data, status) = await getWithStatus(url) else { return nil }
+            if status == 503 || status == 429 {
+                nextAlbumRequest = ContinuousClock.now.advanced(by: .seconds(5))
+                return nil
+            }
+            guard status == 200,
+                  let decoded = try? JSONDecoder().decode(MBReleaseGroupResponse.self, from: data) else { return nil }
+            let album = matchMusicBrainzAlbum(decoded, term: term)
+            if albumCache.count >= 64 { albumCache.removeAll() }
+            albumCache[key] = (Date(), album)
+            return album
+        }
+        albumRequest = (key, task)
+        return await task.value
+    }
+
+    static func parseMusicBrainzAlbum(_ data: Data, matching term: String) -> MusicBrainzAlbum? {
+        guard let decoded = try? JSONDecoder().decode(MBReleaseGroupResponse.self, from: data) else { return nil }
+        return matchMusicBrainzAlbum(decoded, term: term)
+    }
+
+    private static func matchMusicBrainzAlbum(_ decoded: MBReleaseGroupResponse, term: String) -> MusicBrainzAlbum? {
+        let matches = decoded.releaseGroups.filter {
+            $0.title.compare(term, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        }
+        guard matches.count == 1, let match = matches.first, UUID(uuidString: match.id) != nil else { return nil }
         let artist = match.artistCredit?.compactMap { $0.name ?? $0.artist?.name }.first
         let year = match.firstReleaseDate.flatMap { $0.count >= 4 ? String($0.prefix(4)) : nil }
         return (match.id, match.title, artist, year, match.primaryType)
     }
 
     static func fetchMusicBrainzAlbumCard(_ term: String) async -> Suggestion? {
-        var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release-group")!
-        comps.queryItems = [
-            URLQueryItem(name: "query", value: "releasegroup:\"\(term)\""),
-            URLQueryItem(name: "limit", value: "5"),
-            URLQueryItem(name: "fmt", value: "json"),
-        ]
-        guard let url = comps.url, let data = await get(url),
-              let match = parseMusicBrainzAlbum(data, matching: term),
+        guard let match = await musicBrainzAlbum(term), !Task.isCancelled,
               let mbURL = URL(string: "https://musicbrainz.org/release-group/\(match.id)") else { return nil }
         let details = [match.artist, match.kind, match.year].compactMap { $0 }
         var card = linkedCard(match.title, detail: details.isEmpty ? "Album" : details.joined(separator: " · "),
@@ -169,14 +219,7 @@ extension LiveCards {
         let key = "mb:\(term.lowercased())"
         if let cached = await MainActor.run(body: { posterCache[key] }),
            Date().timeIntervalSince(cached.at) < 600 { return cached.credit }
-        var comps = URLComponents(string: "https://musicbrainz.org/ws/2/release-group")!
-        comps.queryItems = [
-            URLQueryItem(name: "query", value: "releasegroup:\"\(term)\""),
-            URLQueryItem(name: "limit", value: "5"),
-            URLQueryItem(name: "fmt", value: "json"),
-        ]
-        guard let url = comps.url, let data = await get(url),
-              let match = parseMusicBrainzAlbum(data, matching: term),
+        guard let match = await musicBrainzAlbum(term), !Task.isCancelled,
               let mbURL = URL(string: "https://musicbrainz.org/release-group/\(match.id)"),
               let credit = await fetchCoverArt(mbid: match.id, source: mbURL, artist: match.artist ?? "") else { return nil }
         await storePoster(credit, for: key)
@@ -266,7 +309,7 @@ extension LiveCards {
     static func normalizePlaceQuery(_ raw: String) -> (query: String, stateHint: String?) {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         let parts = trimmed.split(whereSeparator: { $0 == "," || $0.isWhitespace }).map(String.init)
-        if parts.count >= 2, let last = parts.last, last.count == 2, last.allSatisfy(\.isLetter) {
+        if parts.count >= 2, let last = parts.last, isUSStateAbbreviation(last.uppercased()) {
             return (parts.dropLast().joined(separator: " "), last.uppercased())
         }
         return (trimmed, nil)
@@ -275,7 +318,7 @@ extension LiveCards {
     static func geocodePlace(_ city: String) async -> GeocodeResponse.Place? {
         let key = city.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if let cached = await MainActor.run(body: { geocodeCache[key] }),
-           Date().timeIntervalSince(cached.at) < 3600 { return cached.place }
+           Date().timeIntervalSince(cached.at) < (cached.place == nil ? 60 : 3600) { return cached.place }
 
         let (normalized, stateHint) = normalizePlaceQuery(city)
         var geo = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
@@ -286,20 +329,15 @@ extension LiveCards {
             URLQueryItem(name: "format", value: "json")
         ]
         guard let geoURL = geo.url, let geoData = await get(geoURL),
-              let results = (try? JSONDecoder().decode(GeocodeResponse.self, from: geoData))?.results,
-              !results.isEmpty else {
-            await MainActor.run {
-                if geocodeCache.count >= 64 { geocodeCache.removeAll() }
-                geocodeCache[key] = (Date(), nil)
-            }
-            return nil
-        }
+              let response = try? JSONDecoder().decode(GeocodeResponse.self, from: geoData),
+              !Task.isCancelled else { return nil }
+        let results = response.results ?? []
 
         let chosen: GeocodeResponse.Place?
         if let stateHint {
             chosen = results.first {
                 $0.country_code?.uppercased() == "US" && $0.admin1.flatMap(stateAbbrev) == stateHint
-            } ?? results.first
+            }
         } else {
             chosen = results.first
         }
@@ -310,24 +348,18 @@ extension LiveCards {
         return chosen
     }
 
-    private struct TimezoneResponse: Decodable {
-        let timezone: String
-        let timezone_abbreviation: String
-        let utc_offset_seconds: Int
-    }
-
     static func fetchTime(city: String, url: URL) async -> Suggestion? {
-        guard let place = await geocodePlace(city) else { return nil }
-        var comps = URLComponents(string: "https://api.open-meteo.com/v1/forecast")!
-        comps.queryItems = [
-            URLQueryItem(name: "latitude", value: String(place.latitude)),
-            URLQueryItem(name: "longitude", value: String(place.longitude)),
-            URLQueryItem(name: "timezone", value: "auto")
-        ]
-        guard let tzURL = comps.url, let data = await get(tzURL),
-              let tzInfo = try? JSONDecoder().decode(TimezoneResponse.self, from: data),
-              let tz = TimeZone(identifier: tzInfo.timezone) ?? TimeZone(secondsFromGMT: tzInfo.utc_offset_seconds) else {
-            return nil
+        let tz: TimeZone
+        let location: String
+        if let known = QuickAnswer.resolveTimeZone(city) {
+            tz = known
+            location = city.localizedCapitalized
+        } else {
+            guard let place = await geocodePlace(city), let identifier = place.timezone,
+                  let zone = TimeZone(identifier: identifier) else { return nil }
+            tz = zone
+            let region = place.country_code == "US" ? place.admin1.flatMap(stateAbbrev) ?? "US" : place.country_code
+            location = region.map { "\(place.name), \($0)" } ?? place.name
         }
 
         let now = Date()
@@ -338,14 +370,10 @@ extension LiveCards {
         dateFmt.timeZone = tz
         dateFmt.dateFormat = "EEE, MMM d"
 
-        let shortRegion = (place.country_code?.uppercased() == "US" ? (place.admin1.flatMap(stateAbbrev) ?? "US") : place.country_code?.uppercased()) ?? ""
-        let location = shortRegion.isEmpty ? place.name : "\(place.name), \(shortRegion)"
-        let offsetHours = Double(tzInfo.utc_offset_seconds) / 3600.0
-        let sign = offsetHours >= 0 ? "+" : ""
-        let offsetText = offsetHours.rounded() == offsetHours
-            ? "UTC\(sign)\(Int(offsetHours))"
-            : String(format: "UTC%@%.1f", sign, offsetHours)
-        let detail = "\(dateFmt.string(from: now)) · \(location) · \(tzInfo.timezone_abbreviation) (\(offsetText))"
+        let seconds = tz.secondsFromGMT(for: now)
+        let minutes = abs(seconds) / 60
+        let offsetText = String(format: "UTC%@%02d:%02d", seconds < 0 ? "-" : "+", minutes / 60, minutes % 60)
+        let detail = "\(dateFmt.string(from: now)) · \(location) · \(tz.abbreviation(for: now) ?? tz.identifier) (\(offsetText))"
         return linkedCard(timeFmt.string(from: now), detail: detail, url: url, source: "World Clock", icon: "clock.fill")
     }
 

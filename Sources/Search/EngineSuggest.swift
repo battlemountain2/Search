@@ -147,7 +147,11 @@ enum EngineSuggest {
 
     static var previewSession: URLSession { ProxyNetwork.kept("rich previews") { made(timeout: 5) } }
 
-    private static func made(timeout: TimeInterval) -> URLSession {
+    static func previewImageSession(archive: String) -> URLSession {
+        ProxyNetwork.kept("preview images " + archive) { made(timeout: 5, archive: archive) }
+    }
+
+    private static func made(timeout: TimeInterval, archive: String? = nil) -> URLSession {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpCookieAcceptPolicy = .never
         configuration.httpShouldSetCookies = false
@@ -161,16 +165,24 @@ enum EngineSuggest {
         // What you type goes to the engine the way a page would, or a proxy
         // would be given every word of every address bar question.
         ProxyNetwork.stamp(configuration)
-        return URLSession(configuration: configuration, delegate: NoRedirects.shared, delegateQueue: nil)
+        return URLSession(configuration: configuration, delegate: archive.map { RequestPolicy(archive: $0) } ?? RequestPolicy.noRedirects, delegateQueue: nil)
     }
 
     /// An engine that answers by sending us somewhere else isn't followed
     /// there: the words would go to a host nobody picked.
-    private final class NoRedirects: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
-        static let shared = NoRedirects()
+    private final class RequestPolicy: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+        static let noRedirects = RequestPolicy(archive: nil)
+        private let archive: String?
+
+        init(archive: String?) { self.archive = archive }
         func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                         newRequest request: URLRequest, completionHandler: @escaping (URLRequest?) -> Void) {
-            completionHandler(nil)
+            guard let archive, let to = request.url, to.scheme == "https",
+                  to.user == nil, to.password == nil, to.port == nil || to.port == 443,
+                  let host = to.host?.lowercased(),
+                  host == task.originalRequest?.url?.host?.lowercased() ||
+                  host == archive || host.hasSuffix("." + archive) else { return completionHandler(nil) }
+            completionHandler(request)
         }
         func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                         completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {

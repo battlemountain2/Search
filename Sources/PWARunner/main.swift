@@ -1,4 +1,6 @@
 import AppKit
+import CryptoKit
+import ShieldCore
 import SwiftUI
 import WebKit
 
@@ -100,6 +102,14 @@ func parseCSSColor(_ string: String) -> NSColor? {
 @main
 final class PWARunnerApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     static func main() {
+        if CommandLine.arguments.dropFirst().first == "--verify-shield" {
+            Task { @MainActor in
+                do { try await PWAContentShield.verify(); exit(EXIT_SUCCESS) }
+                catch { NSLog("PWA Shield verification failed: %@", String(describing: error)); exit(EXIT_FAILURE) }
+            }
+            RunLoop.main.run()
+            exit(EXIT_FAILURE)
+        }
         let app = NSApplication.shared
         let delegate = PWARunnerApp()
         app.delegate = delegate
@@ -554,41 +564,24 @@ final class PWAWebViewModel: ObservableObject {
 
 @MainActor
 enum PWAContentShield {
-    private static let ruleListIdentifier = "com.battlemountain2.search.pwa-shield-v1"
-
-    private static let thirdPartyAdDomains = [
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "googletagservices.com", "google-analytics.com", "googletagmanager.com",
-        "adservice.google.com", "pagead2.googlesyndication.com", "tpc.googlesyndication.com",
-        "amazon-adsystem.com", "adnxs.com", "adsrvr.org", "criteo.com", "criteo.net",
-        "taboola.com", "outbrain.com", "pubmatic.com", "rubiconproject.com",
-        "openx.net", "smartadserver.com", "moatads.com", "scorecardresearch.com",
-    ]
-
-    private static func networkFilter(for domain: String) -> String {
-        let escaped = domain.replacingOccurrences(of: ".", with: "\\.")
-        return "^https?://([^/]+\\.)?\(escaped)[:/]"
+    private static func rules() -> (identifier: String, json: String)? {
+        let rules = ShieldCore.thirdPartyRules(for: ShieldCore.thirdPartyAdDomains) + ShieldCore.soundCloudRules()
+        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys]),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        return ("com.battlemountain2.search.pwa-shield-" + hash, json)
     }
 
-    static func encodedRulesJSON() -> String? {
-        var rules: [[String: Any]] = thirdPartyAdDomains.map { domain in
-            [
-                "trigger": [
-                    "url-filter": networkFilter(for: domain),
-                    "load-type": ["third-party"],
-                ],
-                "action": ["type": "block"],
-            ]
-        }
-        // SoundCloud audio ads + header bidding + banner slots
-        rules += [
-            ["trigger": ["url-filter": "^https?://api-v2\\.soundcloud\\.com(:[0-9]+)?/audio-ads"], "action": ["type": "block"]],
-            ["trigger": ["url-filter": networkFilter(for: "adswizz.com"), "if-domain": ["*soundcloud.com"]], "action": ["type": "block"]],
-            ["trigger": ["url-filter": networkFilter(for: "htlbid.com"), "if-domain": ["*soundcloud.com"]], "action": ["type": "block"]],
-            ["trigger": ["url-filter": ".*", "if-domain": ["*soundcloud.com"]], "action": ["type": "css-display-none", "selector": ".bannerAd"]],
-        ]
-        guard let data = try? JSONSerialization.data(withJSONObject: rules, options: [.sortedKeys]) else { return nil }
-        return String(data: data, encoding: .utf8)
+    /// Runs from the packaged executable in CI and uses the production rules.
+    static func verify() async throws {
+        guard let rules = rules() else { throw CocoaError(.fileWriteUnknown) }
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        guard let store = WKContentRuleListStore(url: directory),
+              let list = try await store.compileContentRuleList(forIdentifier: rules.identifier, encodedContentRuleList: rules.json),
+              list.identifier == rules.identifier else { throw CocoaError(.fileWriteUnknown) }
+        print("Packaged PWA Shield rules compiled: \(rules.identifier)")
     }
 
     /// Compiles (or reuses cached) WKContentRuleList and attaches it before
@@ -596,31 +589,35 @@ enum PWAContentShield {
     /// never stalls if compilation is slow.
     static func prepareAndAttach(to controller: WKUserContentController, completion: @escaping () -> Void) {
         guard let store = WKContentRuleListStore.default(),
-              let json = encodedRulesJSON()
+              let rules = rules()
         else {
             completion()
             return
         }
 
         var finished = false
-        let finishOnce: (WKContentRuleList?) -> Void = { list in
+        let finishOnce = {
             guard !finished else { return }
             finished = true
-            if let list { controller.add(list) }
             completion()
+        }
+        // A late result still protects subsequent navigations and reloads.
+        let attach: (WKContentRuleList?) -> Void = { list in
+            if let list { controller.add(list) }
+            finishOnce()
         }
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
-            finishOnce(nil)
+            finishOnce()
         }
 
-        store.lookUpContentRuleList(forIdentifier: ruleListIdentifier) { existing, _ in
+        store.lookUpContentRuleList(forIdentifier: rules.identifier) { existing, _ in
             if let existing {
-                DispatchQueue.main.async { finishOnce(existing) }
+                DispatchQueue.main.async { attach(existing) }
                 return
             }
-            store.compileContentRuleList(forIdentifier: ruleListIdentifier, encodedContentRuleList: json) { compiled, _ in
-                DispatchQueue.main.async { finishOnce(compiled) }
+            store.compileContentRuleList(forIdentifier: rules.identifier, encodedContentRuleList: rules.json) { compiled, _ in
+                DispatchQueue.main.async { attach(compiled) }
             }
         }
     }

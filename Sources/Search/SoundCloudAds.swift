@@ -1,4 +1,4 @@
-import Foundation
+import ShieldCore
 
 // SoundCloud's ads, which Shield's third-party list never reached (idea
 // 1669). The audio ads between tracks come from SoundCloud's own API, on
@@ -22,26 +22,11 @@ enum SoundCloudAds {
     }
 
     /// The audio ads endpoint, and nothing else of the API.
-    static let audioAds = "^https?://api-v2\\.soundcloud\\.com(:[0-9]+)?/audio-ads"
+    static let audioAds = ShieldCore.soundCloudAudioAds
 
-    /// The banner boxes SoundCloud draws around an ad slot.
-    static let boxes = [".bannerAd"]
+    static let boxes = ShieldCore.soundCloudBoxes
 
     static var rules: [[String: Any]] {
-        [
-            ["trigger": ["url-filter": audioAds], "action": ["type": "block"]],
-            [
-                "trigger": ["url-filter": Shield.networkFilter(for: "adswizz.com"), "if-domain": sites],
-                "action": ["type": "block"],
-            ],
-            [
-                "trigger": ["url-filter": Shield.networkFilter(for: "htlbid.com"), "if-domain": sites],
-                "action": ["type": "block"],
-            ],
-            [
-                "trigger": ["url-filter": ".*", "if-domain": sites],
-                "action": ["type": "css-display-none", "selector": boxes.joined(separator: ", ")],
-            ],
-        ]
+        ShieldCore.soundCloudRules(sites: sites)
     }
 }

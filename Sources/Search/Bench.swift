@@ -6227,6 +6227,10 @@ final class Bench {
             page.name = request["name"] as? String
             reply()
 
+        case "tidySpace":
+            guard Store.testing else { answer(["error": "tidySpace requires a test run"]); return }
+            browser.tidySpace { reply() }
+
         case "tidy":
             browser.closeLeftAlone()
             // Each close waits for the page to say it holds nothing typed.

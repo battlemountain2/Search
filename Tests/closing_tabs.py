@@ -80,6 +80,20 @@ try:
     sv.sp("tidy"); time.sleep(1); st = sv.sp("state")
     t.ok("typed: once its box is empty, it closes", by(st, ty) is None, urls(st))
 
+    # The manual command independently checks the page's draft.
+    manual = sv.page("manual-draft")
+    sv.ev(manual, "var box = document.createElement('textarea'); document.body.appendChild(box); box.focus(); true")
+    sv.cmd({"do": "key", "id": manual, "text": "manual tidy draft"})
+    sv.page("manual-clean")
+    manual_front = sv.page("manual-front")
+    st = sv.sp("tidySpace")
+    t.ok("manual tidy: preserves a tracked page draft", by(st, manual) is not None, urls(st))
+    t.ok("manual tidy: closes other eligible tabs", at(st, "manual-clean") is None, urls(st))
+    t.ok("manual tidy: preserves the active tab", by(st, manual_front) is not None, urls(st))
+    sv.ev(manual, "document.querySelector('textarea').value = ''; true")
+    st = sv.sp("tidySpace")
+    t.ok("manual tidy: closes the tab after its draft is cleared", by(st, manual) is None, urls(st))
+
     # A pair goes whole or not at all.
     l = sv.page("left"); r = sv.page("right"); sv.sp("pair", id=r, **{"with": l}, side="right"); sv.page("away")
     sv.sp("age", id=l, seconds=2 * HOUR); st = sv.sp("tidy")

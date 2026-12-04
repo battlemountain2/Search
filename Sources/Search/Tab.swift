@@ -1,6 +1,7 @@
 import Combine
 import Darwin
 import ImageIO
+import os
 import SwiftUI
 import WebKit
 
@@ -12,6 +13,8 @@ import WebKit
 // Kept alive, that is, while it is worth what it costs. A tab nobody has
 // looked at for half an hour gives its view back (see `sleep(picture:)`) and
 // keeps what it takes to come back exactly where it was.
+
+let fullscreenLog = OSLog(subsystem: "com.officecommun.search", category: "Page fullscreen")
 
 enum Web {
     /// Where Search's own page scripts run, and where their messages come
@@ -332,6 +335,7 @@ final class Tab: ObservableObject, Identifiable {
     private(set) var built: PageView? {
         didSet {
             contentController = built?.configuration.userContentController
+            cancelToolbarThemeRefresh()
             if built == nil, toolbarThemeColor != nil { toolbarThemeColor = nil }
         }
     }
@@ -340,11 +344,6 @@ final class Tab: ObservableObject, Identifiable {
     /// cost more than everything else done at a link followed.
     private(set) var contentController: WKUserContentController?
 
-    /// Triggers an early top-chrome color check after first paint without
-    /// letting SSR `theme-color` light defaults override dark pages (e.g. YouTube).
-    func applyToolbarThemeColorHint() {
-        scheduleToolbarThemeRefresh(after: 0.04)
-    }
     private var configuration: WKWebViewConfiguration
     let extensionReturn = ExtensionReturnNavigation()
 
@@ -424,6 +423,8 @@ final class Tab: ObservableObject, Identifiable {
 
     func didCommit() {
         documentGeneration &+= 1
+        cancelToolbarThemeRefresh()
+        lastColorScrollY = 0
         built?.draftFrames.removeAll()
         popupGesture.clear()
         // A woken page has its sessionStorage and its place back; later
@@ -883,99 +884,76 @@ final class Tab: ObservableObject, Identifiable {
     /// Progressive Web App metadata if this site supports standalone app mode.
     @Published var pwa: PWAInfo? = nil
     @Published private(set) var toolbarThemeColor: NSColor?
-    private var lastColorSampleAt: TimeInterval = 0
-    private var toolbarColorTicket = 0
+    var isToolbarColorVisible: ((Tab) -> Bool)?
+    private var toolbarColorTicket: UInt64 = 0
+    private var toolbarColorWork: DispatchWorkItem?
     private var lastColorScrollY: Double = 0
-    private var scrollColorWork: DispatchWorkItem?
 
-    /// Debounced entry point for SPA transitions, theme changes, fullscreen exit,
-    /// Dusk toggles, and scroll settles so integrated toolbars stay in sync live.
-    func scheduleToolbarThemeRefresh(after delay: TimeInterval = 0.16, followUp: TimeInterval = 0) {
-        guard !isBlank, !asleep, built != nil, Shared.prefs.toolbarMatchesPage else { return }
+    func cancelToolbarThemeRefresh() {
         toolbarColorTicket &+= 1
+        toolbarColorWork?.cancel()
+        toolbarColorWork = nil
+    }
+
+    private var canSampleToolbarColor: Bool {
+        !isBlank && !asleep && !immersed && Shared.prefs.toolbarMatchesPage &&
+            isToolbarColorVisible?(self) == true && built?.fullscreenState == .notInFullscreen
+    }
+
+    /// Every trigger shares one pending request. In-flight WebKit completions
+    /// also validate the document and request before updating chrome.
+    func scheduleToolbarThemeRefresh(after delay: TimeInterval = 0.16, followUp: TimeInterval = 0,
+                                     allowsSnapshot: Bool = true) {
+        guard canSampleToolbarColor, let web = built else { return }
+        cancelToolbarThemeRefresh()
         let ticket = toolbarColorTicket
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
-            guard let self, ticket == self.toolbarColorTicket else { return }
-            self.refreshToolbarThemeColor(retryAfter: followUp, force: true)
+        let document = documentGeneration
+        let url = web.url
+        let work = DispatchWorkItem { [weak self, weak web] in
+            guard let self, let web, self.toolbarColorTicket == ticket else { return }
+            self.toolbarColorWork = nil
+            guard self.canSampleToolbarColor, self.built === web, self.documentGeneration == document,
+                  web.url == url else { return }
+            self.sampleToolbarColor(web, allowsSnapshot: allowsSnapshot && !web.isLoading, followUp: followUp)
         }
+        toolbarColorWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    /// Samples the site's top-edge CSS chrome color (skipping `<video>`, `<canvas>`,
-    /// and ambient cinematics layers) before falling back to a snapshot when needed.
-    func refreshToolbarThemeColor(retryAfter settleDelay: TimeInterval = 0, force: Bool = false) {
-        guard !isBlank, !asleep, let web = built, Shared.prefs.toolbarMatchesPage else {
-            if isBlank && toolbarThemeColor != nil { toolbarThemeColor = nil }
-            return
+    private func sampleToolbarColor(_ web: PageView, allowsSnapshot: Bool, followUp: TimeInterval) {
+        let ticket = toolbarColorTicket
+        let document = documentGeneration
+        let url = web.url
+        let fallback = { [weak web] in web?.themeColor ?? web?.underPageBackgroundColor }
+        let isCurrent = { [weak self, weak web] in
+            guard let self, let web else { return false }
+            return self.canSampleToolbarColor && self.built === web && self.toolbarColorTicket == ticket
+                && self.documentGeneration == document && web.url == url
         }
-        guard !immersed, web.fullscreenState == .notInFullscreen else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if !force, settleDelay == 0, now - lastColorSampleAt < 0.08, toolbarThemeColor != nil { return }
-        lastColorSampleAt = now
-
-        let width = web.bounds.width
-        let height = web.bounds.height
-        guard width >= 24, height >= 24 else {
-            let fallback = web.themeColor ?? web.underPageBackgroundColor
-            if toolbarThemeColor != fallback { toolbarThemeColor = fallback }
-            return
+        let apply: (NSColor?) -> Void = { [weak self] color in
+            guard let self, isCurrent() else { return }
+            if let color, self.toolbarThemeColor != color { self.toolbarThemeColor = color }
+            if followUp > 0 { self.scheduleToolbarThemeRefresh(after: followUp) }
         }
-
-        let targetURL = web.url
-        web.evaluateInSearch(Self.topChromeColorScript) { [weak self, weak web] raw in
-            MainActor.assumeIsolated {
-                guard let self, let web, self.built === web, !self.isBlank else { return }
-                guard !self.immersed, web.fullscreenState == .notInFullscreen else { return }
-                if web.url != targetURL {
-                    self.scheduleToolbarThemeRefresh(after: 0.14)
+        guard web.bounds.width >= 24, web.bounds.height >= 24 else { return }
+        web.evaluateInSearch(Self.topChromeColorScript) { [weak web] raw in
+            guard isCurrent(), let web else { return }
+            if let dict = raw as? [String: Any] {
+                if dict["fullscreen"] as? Bool == true { return }
+                if let r = dict["r"] as? Double, let g = dict["g"] as? Double, let b = dict["b"] as? Double {
+                    apply(NSColor(srgbRed: r, green: g, blue: b, alpha: 1))
                     return
                 }
-                if let dict = raw as? [String: Any] {
-                    if dict["fullscreen"] as? Bool == true { return }
-                    if let r = dict["r"] as? Double, let g = dict["g"] as? Double, let b = dict["b"] as? Double {
-                        let color = NSColor(srgbRed: r, green: g, blue: b, alpha: 1)
-                        if self.toolbarThemeColor != color { self.toolbarThemeColor = color }
-                        self.scheduleFollowUpColorRefresh(settleDelay: settleDelay, web: web, targetURL: targetURL)
-                        return
-                    }
-                    if dict["videoAtTop"] as? Bool == true {
-                        // A video covers the top strip (scrolled watch page or transition):
-                        // never snapshot the playing video frames; keep site color or page ground.
-                        return
-                    }
-                }
-                self.sampleTopStripSnapshot(web: web, targetURL: targetURL, settleDelay: settleDelay)
+                if dict["videoAtTop"] as? Bool == true { apply(nil); return }
             }
-        }
-    }
-
-    private func scheduleFollowUpColorRefresh(settleDelay: TimeInterval, web: PageView, targetURL: URL?) {
-        guard settleDelay > 0 else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak self, weak web] in
-            guard let self, let web, self.built === web, web.url == targetURL else { return }
-            self.refreshToolbarThemeColor(retryAfter: 0, force: true)
-        }
-    }
-
-    private func sampleTopStripSnapshot(web: PageView, targetURL: URL?, settleDelay: TimeInterval) {
-        let config = WKSnapshotConfiguration()
-        // Use a 48pt band at 128px width so wide windows never round scaled height down to 0px.
-        config.rect = CGRect(x: 0, y: 0, width: web.bounds.width, height: 48)
-        config.snapshotWidth = 128
-        web.takeSnapshot(with: config) { [weak self, weak web] image, _ in
-            MainActor.assumeIsolated {
-                guard let self, let web, self.built === web, !self.isBlank else { return }
-                guard !self.immersed, web.fullscreenState == .notInFullscreen else { return }
-                if web.url != targetURL {
-                    self.scheduleToolbarThemeRefresh(after: 0.14)
-                    return
-                }
-                let sampled = Self.dominantTopStripColor(from: image)
-                let fallback = web.themeColor ?? web.underPageBackgroundColor
-                let resolved = sampled ?? fallback
-                if self.toolbarThemeColor != resolved {
-                    self.toolbarThemeColor = resolved
-                }
-                self.scheduleFollowUpColorRefresh(settleDelay: settleDelay, web: web, targetURL: targetURL)
+            // First paint can use DOM chrome without reading back the GPU.
+            guard allowsSnapshot else { return }
+            let config = WKSnapshotConfiguration()
+            config.rect = CGRect(x: 0, y: 0, width: web.bounds.width, height: min(48, web.bounds.height))
+            config.snapshotWidth = 128
+            web.takeSnapshot(with: config) { image, _ in
+                guard isCurrent() else { return }
+                apply(Self.dominantTopStripColor(from: image) ?? fallback())
             }
         }
     }
@@ -1536,12 +1514,13 @@ final class Tab: ObservableObject, Identifiable {
             web.observe(\.fullscreenState, options: [.new]) { [weak self] _, _ in
                 MainActor.assumeIsolated {
                     guard let self, let state = self.built?.fullscreenState else { return }
+                    os_signpost(.event, log: fullscreenLog, name: "WebKit fullscreen state", "%{public}ld", state.rawValue)
                     let on = state == .enteringFullscreen || state == .inFullscreen
                     if self.immersed != on { self.immersed = on }
-                    // Home behind another tab: only request stage relayout when bounds differ.
+                    if on { self.cancelToolbarThemeRefresh() }
                     if state == .notInFullscreen {
-                        if let web = self.built, let superview = web.superview, web.frame != superview.bounds {
-                            superview.needsLayout = true
+                        if let web = self.built, let stage = web.superview as? StageView {
+                            stage.fullscreenPageReturned(web)
                         }
                         if Shared.prefs.toolbarMatchesPage {
                             self.scheduleToolbarThemeRefresh(after: 0.25)
@@ -2022,15 +2001,9 @@ final class Tab: ObservableObject, Identifiable {
         // core on the thread WebKit needs to put the scrolled page on screen.
         let fraction = ceiling > 0 ? (min(1, max(0, y / ceiling)) * 100).rounded() / 100 : 0
         if fraction != reading { reading = fraction }
-        if Shared.prefs.toolbarMatchesPage, !isBlank, !asleep, built != nil,
-           abs(y - lastColorScrollY) >= 48 || (y <= 4 && lastColorScrollY > 4) {
+        if abs(y - lastColorScrollY) >= 48 || (y <= 4 && lastColorScrollY > 4) {
             lastColorScrollY = y
-            scrollColorWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                self?.refreshToolbarThemeColor(retryAfter: 0, force: true)
-            }
-            scrollColorWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.18, execute: work)
+            scheduleToolbarThemeRefresh(after: 0.18)
         }
     }
 
