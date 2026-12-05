@@ -221,7 +221,7 @@ final class GlassPanes: NSView {
             glassDebug("opaquePage: nil (pages=\(pages.count) drawsBackground=\(pages.last.map { String(describing: $0.value(forKey: "drawsBackground")) } ?? "none"))")
             return nil
         }
-        glassDebug("opaquePage: HOLE (pages=\(pages.count) drawsBackground=\(String(describing: page.value(forKey: "drawsBackground"))))")
+        glassDebug("opaquePage: HOLE (pages=\(pages.count) view=\(ObjectIdentifier(page)) drawsBackground=\(String(describing: page.value(forKey: "drawsBackground"))))")
         var layer: CALayer? = stageLayer
         while let at = layer {
             if at.opacity < 1 || at.isHidden { return nil }

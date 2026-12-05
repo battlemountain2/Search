@@ -333,6 +333,13 @@ final class Tab: ObservableObject, Identifiable {
         didSet {
             contentController = built?.configuration.userContentController
             if built == nil, toolbarThemeColor != nil { toolbarThemeColor = nil }
+            // A view built after arm() ran (a woken or restored tab builds
+            // its view as its page is given back) never got the bleed's
+            // native half, and the displayed page stayed opaque however the
+            // page itself was styled. Every new view is offered it afresh.
+            if let built {
+                GlassBleed.apply(GlassBleed.script(for: Dusk.host(of: pageAddress)) != nil, to: built)
+            }
         }
     }
     /// The page's scripts and rules, kept from when it was built: a web
