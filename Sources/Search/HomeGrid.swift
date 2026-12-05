@@ -23,11 +23,13 @@ struct HomeGrid: View {
 
     let fitted: Bool
     let high: Bool
+    let floating: Bool
 
-    init(browser: Browser, fitted: Bool = false, high: Bool = false) {
+    init(browser: Browser, fitted: Bool = false, high: Bool = false, floating: Bool = false) {
         self.browser = browser
         self.fitted = fitted
         self.high = high
+        self.floating = floating
         _prefs = ObservedObject(wrappedValue: browser.prefs)
         _typing = ObservedObject(wrappedValue: browser.typing)
     }
@@ -37,7 +39,7 @@ struct HomeGrid: View {
         let onBlankOrFloating = browser.active == nil
             || browser.active?.isBlank == true
             || (browser.launching && !browser.summoning)
-        guard browser.prefs.homeGrid,
+        guard browser.prefs.homeGrid, !browser.prefs.homeTiles,
               onBlankOrFloating,
               !browser.summoning,
               browser.typing.typed.isEmpty else {
@@ -79,46 +81,54 @@ struct HomeGrid: View {
     }
 
     var body: some View {
-        if Self.isShowing(for: browser) {
-            let sites = browser.bookmarks.homeSites
-            let overLoadedPage = browser.launching && browser.active != nil && browser.active?.isBlank == false
+        if floating {
+            chips
+        } else if prefs.homeTiles {
+            HomeTiles(browser: browser, fitted: fitted, high: high)
+        } else if Self.isShowing(for: browser) {
             GeometryReader { page in
                 let width = min(Metrics.fieldWidth, max(0, page.size.width - 28))
                 let top = Omnibox.floatingFieldTop(in: page.size.height, fitted: fitted, high: high) + 48 + 13
                 let room = max(0, page.size.height - top - 16)
-                ChipFlow(gap: Self.gap) {
-                    ForEach(sites) { site in
-                        Chip(
-                            browser: browser,
-                            site: site,
-                            overPage: overLoadedPage,
-                            faviconVersion: typing.faviconVersion
-                        )
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
-                            frames[site.id] = $0
-                        }
-                        .modifier(BookmarkReorderDrag { point in
-                            guard let target = sites.first(where: {
-                                    $0.id != site.id && frames[$0.id]?.contains(point) == true
-                                }) else { return }
-                            withAnimation(Motion.quick) {
-                                browser.bookmarks.reorderHomeSite(site.id, onto: target.id)
-                            }
-                        })
-                    }
-                    if sites.count < 16 {
-                        AddChip(bookmarks: browser.bookmarks, overPage: overLoadedPage, showsLabel: sites.isEmpty)
-                    }
-                }
-                .frame(width: width)
-                .frame(maxHeight: room, alignment: .top)
-                .clipped()
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .padding(.top, top)
-                .onAppear { warmFavicons(sites) }
-                .onChange(of: sites.map(\.id)) { _, _ in warmFavicons(sites) }
+                chips
+                    .frame(width: width)
+                    .frame(maxHeight: room, alignment: .top)
+                    .clipped()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                    .padding(.top, top)
             }
         }
+    }
+
+    private var chips: some View {
+        let sites = browser.bookmarks.homeSites
+        let overLoadedPage = browser.launching && browser.active?.isBlank == false
+        return ChipFlow(gap: Self.gap) {
+            ForEach(sites) { site in
+                Chip(
+                    browser: browser,
+                    site: site,
+                    overPage: overLoadedPage,
+                    faviconVersion: typing.faviconVersion
+                )
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+                    frames[site.id] = $0
+                }
+                .modifier(BookmarkReorderDrag { point in
+                    guard let target = sites.first(where: {
+                            $0.id != site.id && frames[$0.id]?.contains(point) == true
+                        }) else { return }
+                    withAnimation(Motion.quick) {
+                        browser.bookmarks.reorderHomeSite(site.id, onto: target.id)
+                    }
+                })
+            }
+            if sites.count < 16 {
+                AddChip(bookmarks: browser.bookmarks, overPage: overLoadedPage, showsLabel: sites.isEmpty)
+            }
+        }
+        .onAppear { warmFavicons(sites) }
+        .onChange(of: sites.map(\.id)) { _, _ in warmFavicons(sites) }
     }
 
     private func warmFavicons(_ sites: [Bookmark]) {

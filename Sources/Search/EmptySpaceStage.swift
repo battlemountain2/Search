@@ -10,7 +10,7 @@ struct EmptySpaceStage: View {
         ZStack {
             if browser.prefs.homeTheme != .off {
                 HomeBackground(theme: browser.prefs.homeTheme, tuning: browser.prefs.homeTuning,
-                               image: browser.prefs.homeThemeImage)
+                               image: browser.prefs.homeThemeImage, shuffle: browser.prefs.homeShuffle)
             } else {
                 (browser.prefs.cards ? Palette.frame : Palette.ground)
             }

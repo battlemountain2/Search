@@ -307,10 +307,15 @@ struct HomeTiles: View {
     @State private var dragged: Bookmark.ID?
     @FocusState private var focus: Focus?
 
-    init(browser: Browser, floating: Bool = false, floatingWidth: CGFloat? = nil, editorForTest: Editing? = nil) {
+    var fitted: Bool
+    var high: Bool
+
+    init(browser: Browser, fitted: Bool = false, high: Bool = false, floating: Bool = false, floatingWidth: CGFloat? = nil, editorForTest: Editing? = nil) {
         self.browser = browser
         typing = browser.typing
         prefs = browser.prefs
+        self.fitted = fitted
+        self.high = high
         self.floating = floating
         self.floatingWidth = floatingWidth
         self.editorForTest = editorForTest
@@ -357,7 +362,7 @@ struct HomeTiles: View {
 
     /// Whether a new tab (blank or ⌘T's floating field) shows them now.
     @MainActor static func showing(_ browser: Browser) -> Bool {
-        guard browser.prefs.homeTiles, browser.typing.typed.isEmpty, !browser.editingInline else { return false }
+        guard browser.prefs.homeTiles, browser.typing.typed.isEmpty, !browser.summoning, !browser.editingInline else { return false }
         return browser.active?.isBlank == true || (browser.launching && browser.editing)
     }
 
@@ -404,10 +409,10 @@ struct HomeTiles: View {
                     .onChange(of: editing) { _, now in browser.tilesHaveFocus = focus != nil || now != nil }
                     .onDisappear { browser.tilesHaveFocus = false }
             }
-        } else if prefs.homeTiles, browser.active?.isBlank == true, typing.typed.isEmpty {
+        } else if browser.active?.isBlank == true, Self.showing(browser) {
             GeometryReader { page in
                 let width = min(Metrics.fieldWidth, max(0, page.size.width - 28))
-                let top = page.size.height / 2 - 30 + 25 + 14
+                let top = Omnibox.floatingFieldTop(in: page.size.height, fitted: fitted, high: high) + 48 + 13
                 // Lines that don't fit under the field are cut off: a short
                 // window keeps what fits, rather than chips under its edge.
                 let room = max(0, page.size.height - top - 16)

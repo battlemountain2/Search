@@ -124,6 +124,7 @@ struct Omnibox: View {
 
                 let showsList = !browser.offers.isEmpty || browser.siteOffer != nil || browser.switcherNote != nil
                 let showsTiles = over && HomeTiles.showing(browser)
+                let showsChips = over && browser.launching && HomeGrid.isShowing(for: browser)
 
                 field
                     .frame(width: width)
@@ -136,7 +137,7 @@ struct Omnibox: View {
                     // Present or gone, not always-on-and-hidden: the list keeps
                     // the appear and disappear it had, and the overlay is what
                     // keeps that from moving the field.
-                    if showsList || showsTiles {
+                    if showsList || showsTiles || showsChips {
                         VStack(spacing: 12) {
                             if showsList {
                                 list
@@ -145,6 +146,8 @@ struct Omnibox: View {
                             if showsTiles {
                                 HomeTiles(browser: browser, floating: true, floatingWidth: width)
                                     .transition(.opacity)
+                            } else if showsChips {
+                                HomeGrid(browser: browser, floating: true).frame(width: width)
                             }
                         }
                         .offset(y: Self.fieldHeight + (showsList ? 8 : 12))
