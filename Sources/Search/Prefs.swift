@@ -684,13 +684,6 @@ final class Preferences: ObservableObject {
     @Published var glassClear: Double {
         didSet { store.set(glassClear, forKey: "window.glass.clear") }
     }
-    /// Pages GlassBleed knows give up their own ground to the glass, so it
-    /// runs under the page and not only around it (see GlassBleed.swift).
-    /// A prototype, YouTube only. Off unless turned on, and only while the
-    /// glass itself is on.
-    @Published var glassBleed: Bool {
-        didSet { store.set(glassBleed, forKey: "window.glass.bleed") }
-    }
     /// The tab you are on under a pane of Liquid Glass that glides from tab
     /// to tab (see LiquidTab.swift). Off unless turned on; macOS 26 on.
     @Published var liquidTabs: Bool {
@@ -2163,7 +2156,6 @@ final class Preferences: ObservableObject {
         glassGrain = (store.object(forKey: "window.glass.grain") as? Double).map { min(1, max(0, $0)) } ?? 0.2
         glassClear = (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) } ?? 0.5
         glassStyle = store.string(forKey: "window.glass.style").flatMap(GlassStyle.init) ?? .frosted
-        glassBleed = store.bool(forKey: "window.glass.bleed")
         liquidTabs = store.bool(forKey: "tabs.liquid")
         liquidPins = store.object(forKey: "tabs.liquid.pins") as? Bool ?? true
         glyph = store.string(forKey: "glyph").flatMap(Glyph.init) ?? Glyph.standard
@@ -2592,7 +2584,6 @@ final class Preferences: ObservableObject {
         take(\.glassGrain, "window.glass.grain", (store.object(forKey: "window.glass.grain") as? Double).map { min(1, max(0, $0)) }, or: 0.2)
         take(\.glassClear, "window.glass.clear", (store.object(forKey: "window.glass.clear") as? Double).map { min(1, max(0, $0)) }, or: 0.5)
         take(\.glassStyle, "window.glass.style", store.string(forKey: "window.glass.style").flatMap(GlassStyle.init), or: .frosted)
-        take(\.glassBleed, store.bool(forKey: "window.glass.bleed"))
         take(\.searchGlass, "search.glass", store.object(forKey: "search.glass") as? Bool, or: true)
         take(\.liquidTabs, store.bool(forKey: "tabs.liquid"))
         take(\.liquidPins, store.object(forKey: "tabs.liquid.pins") as? Bool ?? true)
