@@ -1,46 +1,65 @@
 import CryptoKit
 import WebKit
 
-// The ad blocker. Prepared at launch so pages start lighter, combining a
-// fast built-in core rule list with compiled uBO/EasyList/EasyPrivacy filter
-// lists and user custom rules inside WebKit's native networking process.
+// The ad blocker. The built-in list is prepared at launch. Tabs can also
+// have a second list with the rules their user added in Settings.
+//
+// A content rule list is enforced inside WebKit's networking, before a request
+// is made and before a stylesheet is applied, so this costs nothing at run time
+// in the way a JavaScript blocker does.
 
 @MainActor
 final class Shield: ObservableObject {
     static let shared = Shield()
 
     private let store: WKContentRuleListStore?
+    private let settings: UserDefaults
 
     convenience init() {
         self.init(store: WKContentRuleListStore.default())
     }
 
-    init(store: WKContentRuleListStore?) {
+    init(store: WKContentRuleListStore?, settings: UserDefaults = Store.settings) {
         self.store = store
-        self.lastUpdated = Store.settings.object(forKey: "shield.lists.updatedAt") as? Date
+        self.settings = settings
+        paused = Set(settings.stringArray(forKey: "shield.paused") ?? [])
     }
 
     private(set) var list: WKContentRuleList?
-    private(set) var extraLists: [WKContentRuleList] = []
-    private var waiting: [WKUserContentController] = []
+    private var customLists: [WKContentRuleList] = []
     private var preparing = false
-    private var filterTask: Task<Void, Never>?
+    private var restoringCustomFilters = false
 
-    var onListsChanged: (() -> Void)?
-
+    // The list is prepared in the background at launch, and a page that
+    // starts loading before it is ready makes its first requests without
+    // it: the controller gets the list a moment later, after the ad and
+    // tracker requests have gone. The tab restored in front started loading
+    // 50–150 ms before the list was ready. So the first loads wait for it,
+    // at most a second, once per launch: after that nothing waits, even on
+    // Try again in Settings.
     private var held: [() -> Void] = []
     private var settled = false
 
     /// Runs `load` now, or, while the core list is being prepared, once it is
     /// ready, compiling it failed, or a second has passed.
     func whenReady(_ load: @escaping () -> Void) {
-        guard !settled, preparing, enabled else { return load() }
+        guard !settled, enabled, preparing || restoringCustomFilters else { return load() }
         if held.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 MainActor.assumeIsolated { self?.release() }
             }
         }
         held.append(load)
+    }
+
+    func setRestoringCustomFilters(_ restoring: Bool) {
+        guard restoring != restoringCustomFilters else { return }
+        restoringCustomFilters = restoring
+        releaseIfReady()
+    }
+
+    private func releaseIfReady() {
+        if !preparing && !restoringCustomFilters { release() }
     }
 
     private func release() {
@@ -61,47 +80,80 @@ final class Shield: ObservableObject {
 
     var enabled = true
 
-    private(set) var paused: Set<String> = Set(
-        Store.settings.stringArray(forKey: "shield.paused") ?? []
-    )
+    /// Sites it is off for — the ones it broke. A checkout that never
+    /// finishes, a video that never starts: switching off here, for this site,
+    /// beats switching off everywhere and forgetting to switch back.
+    @Published private(set) var paused: Set<String>
+
+    static func normalizedHost(_ text: String) -> String? {
+        SiteAccess.host(from: text)
+    }
 
     func isPaused(on host: String?) -> Bool {
         guard let host else { return false }
-        return paused.contains(host)
+        return paused.contains { Self.matches($0, host: host) }
+    }
+
+    private static func matches(_ site: String, host: String) -> Bool {
+        let host = host.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: "."))
+        if host == site { return true }
+        // Single-label hosts can be paused exactly, never as a suffix.
+        return site.contains(".") && host.hasSuffix("." + site)
     }
 
     func pause(_ host: String, _ off: Bool) {
-        if off { paused.insert(host) } else { paused.remove(host) }
-        Store.settings.set(Array(paused).sorted(), forKey: "shield.paused")
+        var sites = paused
+        if off { sites.insert(host) } else { sites.remove(host) }
+        savePaused(sites)
     }
 
-    /// Before each page: all active Shield rule lists go on or off for the site.
+    func resumeBlocking(on host: String) {
+        savePaused(paused.filter { !Self.matches($0, host: host) })
+    }
+
+    private func savePaused(_ sites: Set<String>) {
+        guard sites != paused else { return }
+        paused = sites
+        settings.set(sites.sorted(), forKey: "shield.paused")
+        apply()
+    }
+
+    private final class Page {
+        var host: String?
+        var builtIn: WKContentRuleList?
+        var custom: [WKContentRuleList] = []
+    }
+
+    private let pages = NSMapTable<WKUserContentController, Page>.weakToStrongObjects()
+
+    /// The tab keeps the host of the last main-frame navigation decision, even
+    /// when a rule list is still compiling or its current URL hasn't changed.
     func tune(_ controller: WKUserContentController, for host: String?) {
-        guard list != nil else { return }
-        set(controller, on: enabled && !isPaused(on: host))
+        let page = pages.object(forKey: controller) ?? Page()
+        page.host = host
+        pages.setObject(page, forKey: controller)
+        set(controller, page: page, on: enabled && !isPaused(on: host))
     }
 
-    private let holding = NSMapTable<WKUserContentController, NSNumber>.weakToStrongObjects()
-    private let holdingExtras = NSMapTable<WKUserContentController, NSArray>.weakToStrongObjects()
-
-    private func set(_ controller: WKUserContentController, on: Bool, again: Bool = false) {
-        guard let list else { return }
-        let previouslyOn = holding.object(forKey: controller)?.boolValue
-        let previousExtras = (holdingExtras.object(forKey: controller) as? [WKContentRuleList]) ?? []
-        let extrasChanged = previousExtras.map(\.identifier) != extraLists.map(\.identifier)
-        if !again, !extrasChanged, previouslyOn == on { return }
-
-        controller.remove(list)
-        for old in previousExtras { controller.remove(old) }
-
-        if on {
-            controller.add(list)
-            for extra in extraLists { controller.add(extra) }
-            holdingExtras.setObject(extraLists as NSArray, forKey: controller)
-        } else {
-            holdingExtras.removeObject(forKey: controller)
+    private func set(_ controller: WKUserContentController, page: Page, on: Bool) {
+        let builtIn = on ? list : nil
+        let custom = on ? customLists : []
+        if page.builtIn !== builtIn {
+            if let old = page.builtIn { controller.remove(old) }
+            if let builtIn { controller.add(builtIn) }
+            page.builtIn = builtIn
         }
-        holding.setObject(NSNumber(value: on), forKey: controller)
+        if !page.custom.elementsEqual(custom, by: { $0 === $1 }) {
+            page.custom.forEach { controller.remove($0) }
+            custom.forEach { controller.add($0) }
+            page.custom = custom
+        }
+    }
+
+    func setCustomList(_ lists: [WKContentRuleList]) {
+        guard !customLists.elementsEqual(lists, by: { $0 === $1 }) else { return }
+        customLists = lists
+        apply()
     }
 
     /// Third parties whose only job is to watch, fingerprint, serve ads, or push popunders.
@@ -142,9 +194,10 @@ final class Shield: ObservableObject {
         // Anti-adblock, popunders & ad-delivery networks
         "intergient.com", "btloader.com", "ad-delivery.net", "mentorsticks.com",
         "dns-finder.com", "confiant-integrations.net", "cloudflareinsights.com",
-        "smartclip.net", "imrworldwide.com", "admiral.com", "getadmiral.com",
-        "blockthrough.com", "exoclick.com", "popads.net", "popcash.net",
-        "propellerads.com", "juicyads.com", "trafficjunky.com", "hilltopads.net",
+        // RaiPlay's display and video ads (ad.sxp.smartclip.net, drawn in
+        // its s7p_ frames) and Nielsen's audience measurement: a
+        // whole-domain block in EasyList and EasyPrivacy respectively.
+        "smartclip.net", "imrworldwide.com",
     ]
 
     /// Generic ad containers safely matched across sites.
@@ -203,6 +256,7 @@ final class Shield: ObservableObject {
             "action": ["type": "css-display-none", "selector": Shield.slots.joined(separator: ", ")],
         ])
         rules += YouTubeAds.rules
+        // SoundCloud's audio ads and banner boxes (see SoundCloudAds.swift).
         rules += SoundCloudAds.rules
         rules += Shield.slotsBySite.map { entry in
             [
@@ -242,7 +296,7 @@ final class Shield: ObservableObject {
                             guard let compiled else {
                                 self.preparing = false
                                 self.trouble = error?.localizedDescription ?? "Compiling the block list failed"
-                                self.release()
+                                self.releaseIfReady()
                                 return
                             }
                             self.ready(compiled, store: store, identifier: identifier)
@@ -256,11 +310,14 @@ final class Shield: ObservableObject {
     private func ready(_ compiled: WKContentRuleList, store: WKContentRuleListStore, identifier: String) {
         preparing = false
         list = compiled
-        if enabled { waiting.forEach { set($0, on: true, again: true) } }
-        waiting = []
-        release()
+        // Tabs that opened while this was still preparing get it now.
+        apply()
+        releaseIfReady()
+        // Leave other users of WebKit's store alone, including extensions.
         store.getAvailableContentRuleListIdentifiers { identifiers in
-            for old in identifiers ?? [] where old != identifier && (old == "office-shield" || (old.hasPrefix("office-shield-") && !old.hasPrefix("office-shield-ext-"))) {
+            for old in identifiers ?? [] where old != identifier
+                && !old.hasPrefix(CustomFilters.identifierPrefix)
+                && (old == "office-shield" || old.hasPrefix("office-shield-")) {
                 store.removeContentRuleList(forIdentifier: old) { _ in }
             }
         }
@@ -400,18 +457,16 @@ final class Shield: ObservableObject {
         onListsChanged?()
     }
 
-    /// Every tab asks for it; whoever asks before it is ready is remembered.
+    /// Register new tabs even if neither list is ready yet.
     func protect(_ controller: WKUserContentController) {
-        if list != nil {
-            if enabled { set(controller, on: true, again: true) }
-        } else {
-            waiting.append(controller)
-        }
+        tune(controller, for: pages.object(forKey: controller)?.host)
     }
 
-    /// Switched on or off, or lists updated, for every page that is already open.
-    func apply(to controllers: [WKUserContentController]) {
-        guard list != nil else { return }
-        for controller in controllers { set(controller, on: enabled, again: true) }
+    /// Reuse each controller's main-frame host across all windows and spaces.
+    func apply() {
+        for controller in pages.keyEnumerator().allObjects.compactMap({ $0 as? WKUserContentController }) {
+            guard let page = pages.object(forKey: controller) else { continue }
+            set(controller, page: page, on: enabled && !isPaused(on: page.host))
+        }
     }
 }

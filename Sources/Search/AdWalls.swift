@@ -18,6 +18,18 @@ import WebKit
 //   blocks would have left them. Nothing in either runs an ad: the page's
 //   own calls go nowhere, as they already do with the scripts blocked.
 //
+// What each site tests, read from its own scripts (29 Nov 2026):
+//
+// youmath.it — /9bs8cb32q1691a61.js sends three GETs, to casalemedia.com's
+//   and rubiconproject.com's bidding endpoints, and when all three fail it
+//   goes to its "[Tecnico] A proposito degli adblocker" page. Its ad engine
+//   (heymatic's, bundled) also checks googletag and adsbygoogle below.
+// chimica-online.it — heymatic's hey_ngine.js, once consent is given, adds
+//   gpt.js and adsbygoogle.js and, if gpt.js's tag is there but
+//   googletag.getVersion isn't a function, or adsbygoogle.js's tag is there
+//   but adsbygoogle is undefined, replaces the page with "Sembra che tu stia
+//   usando un adblocker".
+//
 // Written for Search from what these pages do; no code is taken from
 // another blocker. Like YouTubeAds' page script, it carries no handler, no
 // message and no Search name, sends nothing and runs nothing it is given.

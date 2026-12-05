@@ -12,11 +12,12 @@ import AppKit
 // is two lines of script run in Search's world when it is pressed, and
 // never before.
 //
-// For the newest tab to make a sound that is out of sight: not the page on
-// screen, nor the other page of a pair on screen, nor one out in the
-// floating window, which has its own controls. Of this space's row only:
-// a tab left playing in another space keeps playing (see Spaces.swift), and
-// shows here once you are back in its space, if it is still out of sight.
+// A row for each tab making a sound out of sight, the newest at the top:
+// not the page on screen, nor the other page of a pair on screen, nor one
+// out in the floating window, which has its own controls. A tab left
+// playing in another space keeps playing (see Spaces.swift) and has its
+// row too; a click on it goes to its space. With profiles in one window,
+// so does one playing in another profile's window tucked behind this one.
 //
 // The pause looks in the page and in each frame below it that played (the
 // frames MediaKeys keeps), pauses what plays and remembers it; then WebKit
@@ -66,27 +67,57 @@ enum Player {
 }
 
 extension Browser {
-    /// The tab the player is for: the newest to make a sound, of the ones
-    /// in this row that are out of sight. Nil with the switch off, with the
-    /// tabs across the top, or with the sidebar as icons only or the strip.
-    var player: Tab? {
-        playerTabs.first
-    }
-
-    /// Keep the newest paused tab reachable when other audio takes the player.
-    var pausedPlayer: Tab? {
-        let candidates = playerTabs
-        guard candidates.first?.stilled == false else { return nil }
-        return candidates.dropFirst().first(where: \.stilled)
-    }
-
-    private var playerTabs: [Tab] {
+    /// The tabs the player is for: every one making a sound out of sight,
+    /// pinned or not, in this space or left playing in another, the newest
+    /// first. Each has its own row (idea 1332: only the newest showed, so
+    /// three of four playing tabs had no row). With profiles in one window,
+    /// the tabs playing in the other profiles' windows tucked behind this
+    /// one follow (idea 1511: a space of another profile lost the row, and
+    /// the music it was for went on with no way back to it). Only which tab
+    /// plays, its title and icon: its pages stay in its own profile's
+    /// window and store, and a click goes there. Empty with the switch off,
+    /// with the tabs across the top, or with the sidebar as icons only.
+    var players: [Tab] {
         guard prefs.showsPlayer, prefs.sidebar, !prefs.iconColumn else { return [] }
-        let shown = visibleTabIDs
+        let mine = playing(shown: visibleTabIDs)
+        guard merges else { return mine }
+        // A tucked window has nothing on screen: its tab in front plays out
+        // of sight as much as any other.
+        return mine + OneWindow.siblings(of: self).filter(\.tucked).flatMap { $0.playing(shown: []) }
+    }
+
+    /// This window's own tabs making a sound, the newest first, but those in
+    /// `shown` and the one out in the floating window or picture in picture,
+    /// which have controls of their own.
+    func playing(shown: Set<Tab.ID>) -> [Tab] {
+        guard !sounding.isEmpty else { return [] }
+        let all = tabs + parkedTabs
         return sounding.reversed().compactMap { id in
-            guard !shown.contains(id), id != floating else { return nil }
-            return tabs.first { $0.id == id }
+            guard !shown.contains(id), id != floating, id != pictured else { return nil }
+            guard let tab = all.first(where: { $0.id == id }), !tab.inPictureInPicture else { return nil }
+            return tab
         }
+    }
+
+    /// The newest of them.
+    var player: Tab? { players.first }
+
+    /// A tab from the player, wherever it is: its space comes on screen
+    /// first when it was left playing in another, and its profile's window
+    /// takes this one's place first when it is another profile's.
+    func goToPlayer(_ tab: Tab) {
+        if merges, !(tabs + parkedTabs).contains(where: { $0.id == tab.id }),
+           let owner = OneWindow.siblings(of: self).first(where: { ($0.tabs + $0.parkedTabs).contains { $0.id == tab.id } }) {
+            Browsers.bring(owner, over: self)
+            owner.goToPlayer(tab)
+            return
+        }
+        if !tabs.contains(where: { $0.id == tab.id }),
+           let space = parked.first(where: { $0.value.tabs.contains { $0.id == tab.id } })?.key {
+            switchSpace(to: space)
+        }
+        guard let tab = tabs.first(where: { $0.id == tab.id }) else { return }
+        select(tab)
     }
 
     /// A tab's sound started or stopped, or the player paused it or let it
@@ -167,45 +198,23 @@ struct PlayerRow: View {
         .padding(.leading, 10)
         .padding(.trailing, 5)
         .frame(height: prefs.sideRow)
-        .contentShape(Rectangle())
-        .onTapGesture {
-            dismissPreview()
-            browser.select(tab)
-        }
-        .contextMenu {
-            Button(showingPreview ? "Hide Media Preview" : "Show Media Preview", systemImage: "play.rectangle") {
-                hoverTask?.cancel()
-                if showingPreview {
-                    dismissPreview()
-                } else {
-                    keepsPreviewOpen = true
-                    previewedPlayer = tab.id
-                }
-            }
-            Button(tab.muted ? "Unmute" : "Mute", systemImage: tab.muted ? "speaker.wave.2" : "speaker.slash") {
-                tab.toggleMute()
-            }
-        }
-    }
-
-    private func dismissPreview() {
-        hoverTask?.cancel()
-        if showingPreview { previewedPlayer = nil }
-    }
-
-    private func hover(_ over: Bool) {
-        hovering = over
-        hoverTask?.cancel()
-        guard !keepsPreviewOpen else { return }
-        let task = DispatchWorkItem {
-            if over && hovering {
-                previewedPlayer = tab.id
-            } else if !over && !hovering {
-                dismissPreview()
-            }
-        }
-        hoverTask = task
-        DispatchQueue.main.asyncAfter(deadline: .now() + (over ? 0.38 : 0.25), execute: task)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .fill(hovering ? greys.hover : .clear)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 9, style: .continuous)
+                .strokeBorder(Palette.hairline, lineWidth: 1)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        // The buttons take their own clicks; the rest of the row is the way
+        // to the tab.
+        .onTapGesture { browser.goToPlayer(tab) }
+        .onHover { hovering = $0 }
+        .help("Go to the tab")
+        .animation(Motion.quick, value: hovering)
+        .animation(Motion.quick, value: tab.stilled)
     }
 }
 

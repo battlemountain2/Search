@@ -24,10 +24,11 @@ enum ColumnMenu {
             item.representedObject = does
             menu.addItem(item)
         }
-        add("New Tab", symbol: "plus") { [weak browser] in browser?.launch() }
-        if browser.prefs.showsPinFolders, !browser.websitePopup {
-            add("New Folder", symbol: "folder.badge.plus") { [weak browser] in _ = browser?.newPinFolder() }
-            add("New Live Folder…", symbol: "dot.radiowaves.left.and.right") { [weak browser] in
+        add("New Tab") { [weak browser] in browser?.launch() }
+        // Pins are a regular window's: the private window keeps none.
+        if browser.prefs.showsPinFolders, browser.regularWindow {
+            add("New Folder") { [weak browser] in _ = browser?.newPinFolder() }
+            add("New Live Folder…") { [weak browser] in
                 guard let browser else { return }
                 LiveFolders.ask(for: browser, in: nil)
             }
@@ -37,9 +38,10 @@ enum ColumnMenu {
             add("Paste and Go", symbol: "doc.on.clipboard") { [weak browser] in browser?.open(url, foreground: true) }
         }
         menu.addItem(.separator())
-        let sideSymbol = browser.prefs.sidePosition == .right ? "sidebar.right" : "sidebar.left"
-        add("Hide Sidebar", symbol: sideSymbol) { [weak browser] in browser?.toggleFold() }
-        add("Sidebar Settings…", symbol: "gearshape") { [weak browser] in
+        // As View says it: a hidden column, out over the page because the
+        // pointer brought it, is right-clicked only then, and ⌘S keeps it.
+        add(browser.foldTitle) { [weak browser] in browser?.toggleFold() }
+        add("Sidebar Settings…") { [weak browser] in
             browser?.settingsPage = .tabs
             browser?.tuning = true
         }

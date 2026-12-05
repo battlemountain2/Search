@@ -44,6 +44,41 @@ final class CloseTabsBelowTests: XCTestCase {
         }
     }
 
+    func testClosesTabsAboveAsOneStepAndKeepsPinsAndTheSplit() {
+        withBrowser(count: 5) { browser, tabs in
+            browser.select(tabs[0])
+            XCTAssertTrue(browser.tabsAbove(tabs[0]).isEmpty)
+            browser.closeTabsAbove(tabs[0])
+            XCTAssertEqual(browser.tabs.count, 5)
+            browser.closeTabsAbove(tabs[2])
+            XCTAssertEqual(browser.tabs.map(\.id), tabs.suffix(3).map(\.id))
+            XCTAssertEqual(browser.activeID, tabs[2].id)
+            XCTAssertEqual(browser.reopenTitle, "Reopen 2 Closed Tabs")
+            browser.reopen()
+            XCTAssertEqual(browser.tabs.compactMap(\.address), tabs.compactMap(\.address))
+        }
+        withBrowser(count: 4) { browser, tabs in
+            browser.pin(tabs[0])
+            defer { browser.unpin(tabs[0]) }
+            browser.prefs.splitView = true
+            browser.pair(tabs[2], with: tabs[3], onLeft: false)
+            browser.closeTabsAbove(tabs[3])
+            XCTAssertEqual(Set(browser.tabs.map(\.id)), Set([tabs[0].id, tabs[2].id, tabs[3].id]))
+            XCTAssertNotNil(tabs[0].pin)
+        }
+    }
+
+    func testCloseAboveAndBelowAreCommandsForTheTabInFront() {
+        withBrowser { browser, tabs in
+            browser.select(tabs[1])
+            Command.all.first { $0.id == "tabs.closeBelow" }?.run(browser)
+            XCTAssertEqual(browser.tabs.map(\.id), tabs.prefix(2).map(\.id))
+            Command.all.first { $0.id == "tabs.closeAbove" }?.run(browser)
+            XCTAssertEqual(browser.tabs.map(\.id), [tabs[1].id])
+            XCTAssertNil(Command.all.first { $0.id == "tabs.closeAbove" }?.defaultKey)
+        }
+    }
+
     func testPinsStayWhenClosingBelowFirstTab() {
         withBrowser { browser, tabs in
             browser.pin(tabs[0])
@@ -152,6 +187,44 @@ final class CloseTabsBelowTests: XCTestCase {
             XCTAssertEqual(browser.tabGroups.map(\.id), [first, second, third])
             XCTAssertEqual(browser.tabGroups[1].name, "Research")
             XCTAssertEqual(browser.tabs.map(\.groupID), [first, first, second, second, third, nil])
+        }
+    }
+
+    func testCloseOtherTabsIsOneStepAndBringsItsGroupsBack() {
+        withBrowser(count: 5) { browser, tabs in
+            browser.prefs.usesTabGroups = true
+            let work = browser.addTabGroup(containing: tabs[0])
+            browser.move(tabs[1], toGroup: work)
+            let reading = browser.addTabGroup(containing: tabs[2])
+            browser.move(tabs[3], toGroup: reading)
+            browser.select(tabs[4])
+
+            browser.closeOthers(but: tabs[4])
+            XCTAssertEqual(browser.tabs.map(\.id), [tabs[4].id])
+            XCTAssertTrue(browser.tabGroups.isEmpty)
+            XCTAssertEqual(browser.recentlyClosed.count, 1)
+            XCTAssertEqual(browser.reopenTitle, "Reopen 4 Closed Tabs")
+
+            browser.reopen()
+            XCTAssertEqual(browser.tabs.compactMap(\.address), tabs.compactMap(\.address))
+            XCTAssertEqual(browser.tabGroups.map(\.id), [work, reading])
+            XCTAssertEqual(browser.tabs.map(\.groupID), [work, work, reading, reading, nil])
+            XCTAssertEqual(browser.activeID, tabs[4].id)
+            XCTAssertTrue(browser.ghosts.isEmpty)
+        }
+    }
+
+    func testCloseOtherPickedTabsIsOneStep() {
+        withBrowser(count: 5) { browser, tabs in
+            let keep = [tabs[1], tabs[3]]
+            browser.select(tabs[1])
+            browser.closeOthers(but: keep)
+            XCTAssertEqual(browser.tabs.map(\.id), keep.map(\.id))
+            XCTAssertEqual(browser.recentlyClosed.count, 1)
+            XCTAssertEqual(browser.reopenTitle, "Reopen 3 Closed Tabs")
+
+            browser.reopen()
+            XCTAssertEqual(browser.tabs.compactMap(\.address), tabs.compactMap(\.address))
         }
     }
 

@@ -31,9 +31,11 @@ struct WindowTitle: View {
     }
 
     /// A page's title changes in steps — gone as the next page commits,
-    /// then its own, then often again as its scripts settle — and each
-    /// title laid the title bar out again. Debounce rapid updates while
-    /// keeping initial setup instant via `set(_:in:)`.
+    /// then its own, then often again as its scripts settle (YouTube's do on
+    /// every video) — and each title the window took laid its title bar out
+    /// again and put the traffic lights back: two or three times a link
+    /// followed, on the main thread while the new page's frames waited for
+    /// it (idea 1327). Only the last of a quick run is set, a moment on.
     private func later() {
         guard let window else { return }
         WindowTitle.soon(tab, in: window)
@@ -45,6 +47,8 @@ struct WindowTitle: View {
         init(_ tab: Tab, _ window: NSWindow) { self.tab = tab; self.window = window }
     }
     @MainActor private static var waiting: [ObjectIdentifier: Waiting] = [:]
+    /// Long enough for a page's title to go and come back, short enough
+    /// that the Window menu never shows the page before.
     static let settle: TimeInterval = 0.25
 
     @MainActor static func soon(_ tab: Tab, in window: NSWindow) {

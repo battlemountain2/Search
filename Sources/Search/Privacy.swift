@@ -118,7 +118,7 @@ enum ClickIDs {
 /// the clear. WebKit's own policy, from macOS 15.2; before that, as it was.
 /// Subframes are WebKit's to decide.
 ///
-/// Local addresses (localhost, .localhost, .test, .local, IP addresses, a
+/// Local addresses (localhost, .localhost, .test, .local, .lan, .home, IP addresses, a
 /// one-word host) are left as asked: a dev server rarely has HTTPS, and
 /// shouldn't wait on a failed attempt first.
 enum HTTPSFirst {
