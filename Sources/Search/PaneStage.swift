@@ -681,7 +681,7 @@ final class PaneStage: NSView {
     private func unbackPages() {
         rebacking?.cancel()
         rebacking = nil
-        for web in unbacked.allObjects { _ = Self.drawsBackground(web, true) }
+        for web in unbacked.allObjects where !GlassBleed.keeps(web) { _ = Self.drawsBackground(web, true) }
         unbacked.removeAllObjects()
         for slot in slots { slot.layer?.backgroundColor = nil }
         GlassPanes.unsettle(window)

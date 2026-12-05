@@ -50,6 +50,12 @@ enum GlassBleed {
     /// under-page colour of its own, and the two don't fight over it.
     private static weak var bled: PageView?
 
+    /// Whether this view is the one currently bleeding. The stage's
+    /// backing pass (PaneStage) turns every page's background back on as
+    /// a rearrangement settles; a bleeding page's stays off, or the bleed
+    /// dies half a second after the first rearrangement.
+    static func keeps(_ web: WKWebView) -> Bool { (bled as WKWebView?) === web }
+
     static func apply(_ on: Bool, to web: PageView?) {
         guard let web else { return }
         if on {
