@@ -683,6 +683,7 @@ struct SettingsPanel: View {
                      selection: $prefs.glassStyle)
         case "window.glass.clear": Slider(value: $prefs.glassClear, in: 0...1).controlSize(.small).frame(width: 160)
         case "window.glass.grain": Slider(value: $prefs.glassGrain, in: 0...1).controlSize(.small).frame(width: 160)
+        case "window.glass.bleed": Switch(on: $prefs.glassBleed)
         case "toolbar.left": Switch(on: $prefs.navigationLeft)
         case "tabs.compact":
             Switch(on: Binding(

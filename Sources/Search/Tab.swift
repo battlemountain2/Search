@@ -1743,6 +1743,16 @@ final class Tab: ObservableObject, Identifiable {
         if let ytPolish = YouTubeAds.theaterPolishScript(for: Dusk.host(of: url ?? pageAddress)) {
             scripts.append(ytPolish)
         }
+        // The page over the glass, for the sites GlassBleed knows: a
+        // stylesheet gives the page's ground up and the web view draws
+        // none of its own, so the hole the glass cuts for an opaque page
+        // is never cut (see GlassBleed.swift). Any other page gets its
+        // own ground back.
+        let bleed = GlassBleed.script(for: Dusk.host(of: url ?? pageAddress))
+        if let bleed {
+            add(bleed, .atDocumentStart, mainFrameOnly: true, in: Web.world)
+        }
+        GlassBleed.apply(bleed != nil, to: built)
         if !css.isEmpty {
             add(Veiling.style(css), .atDocumentStart, mainFrameOnly: true, in: Web.world)
         }

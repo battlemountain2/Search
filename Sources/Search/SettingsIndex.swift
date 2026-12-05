@@ -284,6 +284,9 @@ enum SettingsIndex {
         .init(id: "window.glass.grain", group: "window", icon: "circle.dotted",
               title: "Grain", detail: "A still noise over the glass",
               keys: ["window.glass.grain"], words: ["grain", "noise", "texture", "glass"], parent: "window.glass"),
+        .init(id: "window.glass.bleed", group: "window", icon: "square.3.layers.3d",
+              title: "Glass under pages", detail: "Known pages give up their own ground to the glass (prototype: YouTube)",
+              keys: ["window.glass.bleed"], words: ["glass", "page", "pages", "bleed", "under", "youtube", "transparent"], parent: "window.glass"),
         .init(id: "tabs.liquid", group: "tablook", icon: "drop.halffull",
               title: "Liquid Glass tab", detail: "The tab you're on under a pane of Liquid Glass that glides, stretches and settles",
               more: "It bends the tabs it passes over. Pinned tabs and split pages keep their grey. Under Reduce Motion it goes straight to the tab you pick.",
@@ -917,6 +920,7 @@ enum SettingsIndex {
         case "window.glass.style": return prefs.glass && GlassStyle.liquidAvailable
         // With spaces on they are in the space's Colour…, beside its colour.
         case "window.glass.clear", "window.glass.grain": return prefs.glass && !prefs.usesSpaces
+        case "window.glass.bleed": return prefs.glass
         case "pins.folders": return prefs.sidebar && prefs.listsPins
         case "pins.folderPeek": return prefs.sidebar && prefs.listsPins && prefs.pinFolders && prefs.pinAsRow
         case "sidebar.foldIcons": return prefs.sidebar && !prefs.sideHides
