@@ -1109,7 +1109,7 @@ struct Fold: View {
     private func arrive(resting: Bool = false, after wait: TimeInterval = Fold.dwell) {
         guard resting || !prefs.sidebar || prefs.sideHides else { return peek(true) }
         pass()
-        let delay = wait ?? (prefs.sidebar ? Fold.columnDwell : Fold.dwell)
+        let delay = wait
         let coming = DispatchWorkItem {
             arriving = nil
             // Pressed during the wait: the hand is at work in the page.

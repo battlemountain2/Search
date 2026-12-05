@@ -2811,7 +2811,7 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     func preview(width: CGFloat, _ done: @escaping (NSImage?) -> Void) {
         if let bytes = picture?.bytes {
             DispatchQueue.global(qos: .userInitiated).async {
-                let source = picture.bytes.flatMap { CGImageSourceCreateWithData($0 as CFData, nil) }
+                let source = CGImageSourceCreateWithData(bytes as CFData, nil)
                 let options = [
                     kCGImageSourceCreateThumbnailFromImageAlways: true,
                     kCGImageSourceThumbnailMaxPixelSize: Int(width * 2)

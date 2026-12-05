@@ -75,27 +75,3 @@ struct Toolbar: View {
     }
 }
 
-/// The page's card's top, above the page, under the rows inside it: the
-/// card's ground with its top corners round and its edge down the sides,
-/// as CardEdge draws the card's. Not along its foot: the page's own edge
-/// (the stage's cards) is the line between the rows and the page, so it
-/// isn't doubled, and two pages side by side show the window's grey
-/// between them under the one head.
-struct CardHead: View {
-    /// The screen's scale, for a hairline one pixel wide (CardEdge).
-    let scale: CGFloat
-
-    var body: some View {
-        let shape = UnevenRoundedRectangle(topLeadingRadius: Metrics.cardRadius,
-                                           topTrailingRadius: Metrics.cardRadius, style: .continuous)
-        let line = 1 / max(scale, 1)
-        shape
-            .fill(Palette.ground)
-            .overlay {
-                shape
-                    .strokeBorder(Color.primary.opacity(CardEdge.edge), lineWidth: line)
-                    .mask(alignment: .top) { Rectangle().padding(.bottom, line) }
-            }
-            .allowsHitTesting(false)
-    }
-}

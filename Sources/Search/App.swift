@@ -946,6 +946,12 @@ struct ContentView: View {
 
     private var navigationTop: CGFloat { farGap }
 
+    private var bookmarksTop: CGFloat {
+        if showZenTopBar { return navigationTop + ZenTopBar.height }
+        if cards { return farGap / 2 }
+        return band
+    }
+
     /// What the column and the strip take from the page right now: animated
     /// as they come and go. With the page as a card, the column folded away
     /// still leaves the card's gap, and so does the top, unless the row above

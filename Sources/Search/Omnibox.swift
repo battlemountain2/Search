@@ -153,8 +153,7 @@ struct Omnibox: View {
                 // Lifted a little above centre: dead centre reads as low,
                 // because the strip at the top isn't part of what the eye is
                 // measuring.
-                .padding(.bottom, top == nil ? 60 : 0)
-                .padding(.top, top ?? 0)
+                .padding(.top, inputTop)
                 .transition(.scale(scale: 0.97).combined(with: .opacity))
                 // The list's arrival and its leaving are animated from here,
                 // briefly: nothing that changes the suggestions does it inside
@@ -356,21 +355,9 @@ struct Omnibox: View {
                         titleText
                         if let detail { detailText(detail, lines: 2) }
                     }
-                }
-                .frame(width: 14, height: 14)
-                let words = Row.words(for: offer)
-                Text(words.lead)
-                    .font(.system(size: 13))
-                    .foregroundStyle(Palette.ink)
-                    .lineLimit(1)
-                    .layoutPriority(1)
-
-                if let after = words.after {
-                    Text(after)
-                        .font(.system(size: 12))
-                        .foregroundStyle(Palette.muted)
-                        .lineLimit(1)
-                        .truncationMode(.tail)
+                } else {
+                    titleText
+                    if let detail { detailText(detail) }
                 }
                 Spacer(minLength: 0)
                 // A command's key, as Arc's Command Bar shows it.

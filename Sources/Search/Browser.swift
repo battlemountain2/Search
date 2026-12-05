@@ -3849,10 +3849,6 @@ final class Browser: NSObject, ObservableObject {
         if first {
             Spaces.seedHistories()
             Shield.shared.enabled = prefs.shielded
-            Shield.shared.onListsChanged = {
-                let controllers = Browsers.all.flatMap { $0.tabs.compactMap { $0.built?.configuration.userContentController } }
-                Shield.shared.apply(to: controllers)
-            }
             Shield.shared.compile()
             CaptivePortal.shared.setEnabled(prefs.detectsCaptivePortals)
             CustomFilters.shared.start()

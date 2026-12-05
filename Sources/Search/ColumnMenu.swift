@@ -15,9 +15,8 @@ enum ColumnMenu {
     static func make(for browser: Browser) -> NSMenu {
         let menu = NSMenu()
         menu.autoenablesItems = false
-        func add(_ title: String, symbol: String, _ run: @escaping () -> Void) {
+        func add(_ title: String, _ run: @escaping () -> Void) {
             let item = NSMenuItem(title: title, action: #selector(Do.go), keyEquivalent: "")
-            item.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
             let does = Do(run)
             item.target = does
             // The target is weak: the item keeps it.
@@ -35,7 +34,7 @@ enum ColumnMenu {
         }
         if let url = pasted(for: browser) {
             menu.addItem(.separator())
-            add("Paste and Go", symbol: "doc.on.clipboard") { [weak browser] in browser?.open(url, foreground: true) }
+            add("Paste and Go") { [weak browser] in browser?.open(url, foreground: true) }
         }
         menu.addItem(.separator())
         // As View says it: a hidden column, out over the page because the

@@ -3076,7 +3076,7 @@ private struct SideRow: View, Equatable {
             showingHovercard = false
             if interactive { Bench.rowDisappeared(tab.id) }
         }
-        .popover(isPresented: $showingHovercard, hangingFrom: arrowEdge) {
+        .popover(isPresented: $showingHovercard, hangingFrom: prefs.sidePosition == .right ? .leading : .trailing) {
             TabHovercard(browser: browser, tab: tab, isHoveringCard: $isHoveringCard) {
                 showingHovercard = false
             }

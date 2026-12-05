@@ -809,6 +809,9 @@ enum RowGround {
     /// Its own ground, a hairline under it: edge to edge, or with the tabs
     /// across the top.
     case own
+    /// The navigation row meets an edge-to-edge page without a divider
+    /// (the Zen bar's integrated placement; the fork's case, kept for it).
+    case continuous
     /// The window's ground beside the page's card, and no line of its own:
     /// the card's edge is the line.
     case frame
@@ -877,18 +880,6 @@ struct CardEdge: ViewModifier {
     /// How dark the shadow and the edge are, for the stage's own cards too.
     static let shadow: Double = 0.20
     static let edge: Double = 0.10
-}
-
-/// What a row above the page (`ZenTopBar`, `BookmarksBar`) is drawn on.
-enum RowGround {
-    /// Its own ground, with a bottom hairline (edge to edge).
-    case own
-    /// The navigation row meets an edge-to-edge page without a divider.
-    case continuous
-    /// On the window's ground beside the page's card (no separate line).
-    case frame
-    /// Inside the page's card (`CardHead`), sharing the card's rounded top.
-    case card
 }
 
 /// The page card's top chrome container above the web view, rounding only

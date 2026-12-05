@@ -170,6 +170,7 @@ extension Browser {
     /// left longest first.
     func sleepIdle(within given: TimeInterval? = nil) {
         guard prefs.sleepsTabs else { return }
+        let wait = given ?? Browser.sleepAfter
         let now = Date()
         // The rows of the other spaces too: parked is not the same as used.
         let idle = (tabs + parkedTabs)

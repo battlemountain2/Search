@@ -516,10 +516,6 @@ final class StageView: NSView {
         if let card = cardSize?() {
             cardShort = CGSize(width: max(0, bounds.width - card.width), height: max(0, bounds.height - card.height))
         }
-        let bottom: CACornerMask = isFlipped ? [.layerMinXMaxYCorner, .layerMaxXMaxYCorner]
-                                             : [.layerMinXMinYCorner, .layerMaxXMinYCorner]
-        let corners: CACornerMask = cardSquareTop ? bottom : [.layerMinXMinYCorner, .layerMaxXMinYCorner,
-                                                              .layerMinXMaxYCorner, .layerMaxXMaxYCorner]
         wantsLayer = true
         guard let layer else { return }
         // The page's bottom is the layer's minimum y unless the view is

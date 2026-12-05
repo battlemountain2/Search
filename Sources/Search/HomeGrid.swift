@@ -332,7 +332,7 @@ private struct SiteEditorPopover: View {
 }
 
 /// Centred flow layout for compact bookmark chips.
-private struct ChipFlow: Layout {
+struct ChipFlow: Layout {
     var gap: CGFloat
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {

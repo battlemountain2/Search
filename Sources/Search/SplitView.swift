@@ -138,7 +138,7 @@ struct SplitStage: View {
 /// through. Over the middle, letting go splits nothing; this says so before
 /// it happens. They were white at a third, which a white page swallowed.
 struct SplitDropHint: View {
-    let width: CGFloat
+    let stacked: Bool
 
     var body: some View {
         let layout = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
@@ -150,13 +150,10 @@ struct SplitDropHint: View {
         .padding(stacked ? .vertical : .horizontal, 8)
     }
 
-    private var edge: some View {
-        SplitDropMark(emphasis: false) {
-            Image(systemName: "rectangle.split.2x1")
-                .font(.system(size: 15, weight: .medium))
-        }
-        .padding(6)
-        .frame(width: TabDrag.band(for: width))
+    private var edgeIndicator: some View {
+        Capsule(style: .continuous)
+            .fill(Color.accentColor.opacity(0.38))
+            .frame(width: stacked ? 72 : 4, height: stacked ? 4 : 72)
     }
 }
 
@@ -393,24 +390,49 @@ private struct EdgeURLDropNSView: NSViewRepresentable {
         return view
     }
 
-    private func half(title: String, proposed: Bool) -> some View {
-        let name = Text(title.isEmpty ? "New Tab" : title)
-            .font(.system(size: 13, weight: proposed ? .semibold : .regular))
-            .lineLimit(1)
-        return ZStack {
-            if proposed {
-                // Where the carried tab goes: tinted and outlined, on any page.
-                SplitDropMark(emphasis: true) { name }
-                    .padding(6)
-            } else {
-                // The page that stays: veiled, so the carried one stands out.
-                Rectangle().fill(Palette.ground.opacity(0.55))
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .strokeBorder(Palette.ink.opacity(0.14), lineWidth: 1)
-                    .padding(6)
-                name.foregroundStyle(Palette.ink.opacity(0.55))
-                    .padding(.horizontal, 20)
+    func updateNSView(_ nsView: DropReceiver, context: Context) {
+        nsView.onDropURL = onDropURL
+    }
+
+    final class DropReceiver: NSView {
+        var onTargetChange: ((Bool) -> Void)?
+        var onDropURL: ((URL) -> Void)?
+
+        override func hitTest(_ point: NSPoint) -> NSView? {
+            guard NSEvent.pressedMouseButtons != 0,
+                  NSApp.currentEvent?.type == .leftMouseDragged else { return nil }
+            return super.hitTest(point)
+        }
+
+        private func extractURL(from info: NSDraggingInfo) -> URL? {
+            let pb = info.draggingPasteboard
+            if let url = NSURL(from: pb) as URL?, ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                return url
             }
+            if let str = pb.string(forType: .string)?.trimmingCharacters(in: .whitespacesAndNewlines),
+               let url = URL(string: str), ["http", "https"].contains(url.scheme?.lowercased() ?? "") {
+                return url
+            }
+            return nil
+        }
+
+        override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+            guard extractURL(from: sender) != nil else { return [] }
+            onTargetChange?(true)
+            Haptics.tap()
+            return .copy
+        }
+
+        override func draggingExited(_ sender: NSDraggingInfo?) {
+            onTargetChange?(false)
+        }
+
+        override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+            onTargetChange?(false)
+            guard let url = extractURL(from: sender) else { return false }
+            Haptics.click()
+            DispatchQueue.main.async { [weak self] in self?.onDropURL?(url) }
+            return true
         }
     }
 }

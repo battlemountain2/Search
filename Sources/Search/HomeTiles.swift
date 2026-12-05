@@ -839,63 +839,6 @@ struct HomeTiles: View {
     }
 }
 
-/// Chips side by side, each line centred, wrapping to the next when the
-/// line is full: the same rule as HomeTiles.lines.
-struct ChipFlow: Layout {
-    var gap: CGFloat
-
-    private func rows(_ sizes: [CGSize], width: CGFloat) -> [[Int]] {
-        var rows: [[Int]] = [], row: [Int] = [], used: CGFloat = 0
-        for (i, size) in sizes.enumerated() {
-            let need = row.isEmpty ? size.width : used + gap + size.width
-            if need > width, !row.isEmpty {
-                rows.append(row)
-                row = [i]
-                used = size.width
-            } else {
-                row.append(i)
-                used = need
-            }
-        }
-        if !row.isEmpty { rows.append(row) }
-        return rows
-    }
-
-    private func lineWidth(_ line: [Int], _ sizes: [CGSize]) -> CGFloat {
-        var sum: CGFloat = 0
-        for i in line { sum += sizes[i].width }
-        return sum + gap * CGFloat(max(0, line.count - 1))
-    }
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        let width = proposal.width ?? .infinity
-        let lines = rows(sizes, width: width)
-        var height: CGFloat = 0, widest: CGFloat = 0
-        for line in lines {
-            height += line.map { sizes[$0].height }.max() ?? 0
-            widest = max(widest, lineWidth(line, sizes))
-        }
-        height += gap * CGFloat(max(0, lines.count - 1))
-        return CGSize(width: proposal.width ?? widest, height: height)
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let sizes = subviews.map { $0.sizeThatFits(.unspecified) }
-        var y = bounds.minY
-        for line in rows(sizes, width: bounds.width) {
-            let lineWidth = lineWidth(line, sizes)
-            let lineHeight = line.map { sizes[$0].height }.max() ?? 0
-            var x = bounds.minX + (bounds.width - lineWidth) / 2
-            for i in line {
-                subviews[i].place(at: CGPoint(x: x, y: y + (lineHeight - sizes[i].height) / 2), proposal: ProposedViewSize(sizes[i]))
-                x += sizes[i].width + gap
-            }
-            y += lineHeight + gap
-        }
-    }
-}
-
 /// VoiceOver's actions on a tile, when it can be changed.
 private struct TileActions: ViewModifier {
     let on: Bool

@@ -144,6 +144,7 @@ struct PlayerRow: View {
     @ObservedObject var tab: Tab
     let width: CGFloat
     @Binding var previewedPlayer: Tab.ID?
+    @Environment(\.greys) private var greys
 
     @State private var hovering = false
     @State private var keepsPreviewOpen = false
@@ -215,6 +216,26 @@ struct PlayerRow: View {
         .help("Go to the tab")
         .animation(Motion.quick, value: hovering)
         .animation(Motion.quick, value: tab.stilled)
+    }
+
+    private func dismissPreview() {
+        hoverTask?.cancel()
+        if showingPreview { previewedPlayer = nil }
+    }
+
+    private func hover(_ over: Bool) {
+        hovering = over
+        hoverTask?.cancel()
+        guard !keepsPreviewOpen else { return }
+        let task = DispatchWorkItem {
+            if over && hovering {
+                previewedPlayer = tab.id
+            } else if !over && !hovering {
+                dismissPreview()
+            }
+        }
+        hoverTask = task
+        DispatchQueue.main.asyncAfter(deadline: .now() + (over ? 0.38 : 0.25), execute: task)
     }
 }
 

@@ -1002,14 +1002,6 @@ final class Preferences: ObservableObject {
     @Published var pinPreviews: Bool {
         didSet { store.set(pinPreviews, forKey: "pins.preview") }
     }
-    /// The Mac's screenshots listed in Downloads as they are taken
-    /// (Screenshots.swift). Off unless turned on: it reads a folder of yours.
-    @Published var screenshotsInDownloads: Bool {
-        didSet {
-            store.set(screenshotsInDownloads, forKey: Screenshots.key)
-            Screenshots.shared.watch(screenshotsInDownloads)
-        }
-    }
     /// Tab titles in full ink (black or white) instead of the soft greys
     /// used for tabs that aren't the one you're on. Off unless asked for.
     @Published var highContrastText: Bool {

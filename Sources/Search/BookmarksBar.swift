@@ -144,6 +144,46 @@ struct BookmarksBar: View {
         }
     }
 
+    private func bookmarkItem(_ node: Bookmark, visible: Bool, targets: ArraySlice<Bookmark>) -> some View {
+        Item(node: node, iconsOnly: browser.prefs.bookmarksIconsOnly) {
+            if node.isFolder {
+                BookmarkMenu.shared.popUp(node)
+            } else if let text = node.url, let url = URL(string: text) {
+                browser.openBookmark(url)
+            }
+        }
+        .overlay {
+            // A middle-click: a bookmark in a new tab behind, a
+            // folder's bookmarks each in one (idea 959), as Brave
+            // and Firefox do; a folder's ⌘-click too, as Chrome
+            // does. A plain click still opens its menu, and a
+            // bookmark's ⌘-click is its own (openBookmark).
+            if let url = node.url.flatMap(URL.init(string:)) {
+                MiddleClick { browser.pickBookmark(url, inNewTab: true) }
+            } else if node.isFolder {
+                MiddleClick(command: true) { browser.openAll(node) }
+            }
+        }
+        .contextMenu { BookmarkActions(browser: browser, bookmarks: bookmarks, node: node) }
+        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) {
+            frames[node.id] = $0
+            Bench.barLaid(node.id, $0)
+        }
+        .modifier(BookmarkReorderDrag(horizontal: true) { point in
+            reorder(node.id, at: point, among: targets)
+        })
+        .opacity(visible ? 1 : 0)
+        .allowsHitTesting(visible)
+        .accessibilityHidden(!visible)
+    }
+
+    private func reorder(_ moved: Bookmark.ID, at point: CGPoint, among targets: ArraySlice<Bookmark>) {
+        guard let target = targets.first(where: { $0.id != moved && frames[$0.id]?.contains(point) == true }) else { return }
+        withAnimation(Motion.quick) {
+            bookmarks.reorder(moved, onto: target.id, in: nil)
+        }
+    }
+
     /// The » at the bar's end, when some don't fit: a menu of those.
     struct More: View {
         let act: () -> Void

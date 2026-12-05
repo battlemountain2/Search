@@ -418,42 +418,6 @@ final class LittleWindow: NSObject, NSWindowDelegate {
             switcher.cancel()
             if event.keyCode == 53 { return true }
         }
-        if flags.contains(.command), flags.contains(.option) {
-            switch key {
-            case "f", "p":
-                toggleFloating()
-                return true
-            case "x":
-                toggleClickThrough()
-                return true
-            case "]", "=", "+":
-                adjustOpacity(by: 0.1)
-                return true
-            case "[", "-":
-                adjustOpacity(by: -0.1)
-                return true
-            case "1":
-                snap(to: .topLeft)
-                return true
-            case "2":
-                snap(to: .topRight)
-                return true
-            case "3":
-                snap(to: .bottomLeft)
-                return true
-            case "4":
-                snap(to: .bottomRight)
-                return true
-            case "0":
-                snap(to: .center)
-                return true
-            default: break
-            }
-        }
-        if flags.contains(.command), flags.contains(.shift), key == "p" {
-            toggleFloating()
-            return true
-        }
         // Escape is a link's way out. A lifted tab is one of yours, and a
         // page's own Escape closing it lost it: ⌘W or the window's button.
         if event.keyCode == 53 && flags.isEmpty && !lifted || key == "w" && flags == .command {
@@ -690,10 +654,8 @@ final class LittleWindow: NSObject, NSWindowDelegate {
 /// is somewhere to keep it (an extension's popup window has no such button).
 struct LittleView: View {
     @ObservedObject var tab: Tab
-    @ObservedObject var state: LittleState = LittleState()
     /// Its window's line at the foot; an extension's popup has none.
     var note: LittleNote? = nil
-    var toggleFloating: (() -> Void)? = nil
     let keep: (() -> Void)?
     /// Open in another space, from the menu beside Open in.
     var keepIn: ((UUID) -> Void)? = nil
