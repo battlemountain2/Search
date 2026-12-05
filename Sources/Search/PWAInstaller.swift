@@ -502,24 +502,31 @@ enum PWAInstaller {
         try? fileManager.createDirectory(at: targetData.appendingPathComponent("Origins"), withIntermediateDirectories: true)
 
         // Determine if the tab's space has its own dedicated data store (e.g. School space)
+        let browserIDs = ["com.officecommun.search.scout", "com.officecommun.search"]
         var sourceCookies: URL?
         var sourceOrigins: URL?
 
         if let spaceID = spaceID {
-            let spaceStoreDir = library.appendingPathComponent("WebKit/com.officecommun.search/WebsiteDataStore/\(spaceID.uuidString.lowercased())")
-            let spaceCookieFile = spaceStoreDir.appendingPathComponent("Cookies/Cookies.binarycookies")
-            if fileManager.fileExists(atPath: spaceCookieFile.path) {
-                sourceCookies = spaceCookieFile
-                sourceOrigins = spaceStoreDir.appendingPathComponent("Origins")
+            for browserID in browserIDs {
+                let spaceStoreDir = library.appendingPathComponent("WebKit/\(browserID)/WebsiteDataStore/\(spaceID.uuidString.lowercased())")
+                let spaceCookieFile = spaceStoreDir.appendingPathComponent("Cookies/Cookies.binarycookies")
+                if fileManager.fileExists(atPath: spaceCookieFile.path) {
+                    sourceCookies = spaceCookieFile
+                    sourceOrigins = spaceStoreDir.appendingPathComponent("Origins")
+                    break
+                }
             }
         }
 
         // Fallback to default Personal space
         if sourceCookies == nil {
-            let defaultCookieFile = library.appendingPathComponent("HTTPStorages/com.officecommun.search.binarycookies")
-            if fileManager.fileExists(atPath: defaultCookieFile.path) {
-                sourceCookies = defaultCookieFile
-                sourceOrigins = library.appendingPathComponent("WebKit/com.officecommun.search/WebsiteData/Default")
+            for browserID in browserIDs {
+                let defaultCookieFile = library.appendingPathComponent("HTTPStorages/\(browserID).binarycookies")
+                if fileManager.fileExists(atPath: defaultCookieFile.path) {
+                    sourceCookies = defaultCookieFile
+                    sourceOrigins = library.appendingPathComponent("WebKit/\(browserID)/WebsiteData/Default")
+                    break
+                }
             }
         }
 
