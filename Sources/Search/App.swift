@@ -508,12 +508,11 @@ struct SearchApp: App {
                 Button("Show Bookmarks…") { browser.bookmarking = true }
                     .shortcut("bookmarks.show")
                 Toggle("Show Bookmarks Bar", isOn: Binding(
-                    get: { browser.prefs.bookmarksBar && !browser.prefs.bookmarksBarOnNewTab && !browser.prefs.bookmarksNewTabOnly },
+                    get: { browser.prefs.bookmarksBar && !browser.prefs.bookmarksNewTabOnly },
                     set: { on in
                         withAnimation(Motion.glide) {
                             browser.prefs.bookmarksBar = on
                             if on {
-                                browser.prefs.bookmarksBarOnNewTab = false
                                 browser.prefs.bookmarksNewTabOnly = false
                             }
                         }
@@ -522,10 +521,9 @@ struct SearchApp: App {
                 .shortcut("bookmarks.bar")
                 .disabled(browser.activeSplit != nil)
                 Toggle("Show on New Tab Only", isOn: Binding(
-                    get: { browser.prefs.bookmarksBarOnNewTab || browser.prefs.bookmarksNewTabOnly },
+                    get: { browser.prefs.bookmarksNewTabOnly },
                     set: { on in
                         withAnimation(Motion.glide) {
-                            browser.prefs.bookmarksBarOnNewTab = on
                             browser.prefs.bookmarksNewTabOnly = on
                             if on { browser.prefs.bookmarksBar = false }
                         }
@@ -720,7 +718,7 @@ struct ContentView: View {
                 GlassGround(prefs: browser.prefs, look: browser.wash)
             } else if browser.homeBehindChrome {
                 HomeBackground(theme: browser.prefs.homeTheme, tuning: browser.prefs.homeTuning,
-                               image: browser.prefs.homeThemeImage)
+                               image: browser.prefs.homeThemeImage, shuffle: browser.prefs.homeShuffle)
             } else {
                 cards ? Palette.frame : Palette.ground
             }
@@ -758,7 +756,7 @@ struct ContentView: View {
                 // the tabs folded away, where nothing else said it, and with
                 // them in sight too, where it is in the line of sight and
                 // says how far along the page is (#1650, idea 1281). Only
-                // with its switch on (Settings › Appearance), off by default.
+                // with its switch on (Settings › Appearance).
                 .overlay(alignment: .top) {
                     if browser.prefs.showsLoadingLine, fullscreenTab == nil, let tab = browser.active {
                         TabLoadingLine(tab: tab)
@@ -811,13 +809,20 @@ struct ContentView: View {
             }
 
             // Zen-style dynamic top navigation bar (inside CardHead when carded, edge-to-edge when folded)
-            if showZenTopBar {
-                ZenTopBar(browser: browser, prefs: browser.prefs, ground: rowGround)
-                    .padding(.leading, sideOnRight ? farGap + panelRoom : side)
-                    .padding(.trailing, sideOnRight ? side : farGap + panelRoom)
-                    .padding(.top, navigationTop)
-                    .zIndex(10)
-                    .transition(.opacity)
+            if showZenTopBar || toolbarShown {
+                Group {
+                    if showZenTopBar {
+                        ZenTopBar(browser: browser, prefs: browser.prefs, ground: rowGround)
+                    } else {
+                        Toolbar(browser: browser, prefs: browser.prefs, ground: rowGround,
+                                air: rowsInCard ? 8 : cards && !edgeToEdge ? 0 : 10)
+                    }
+                }
+                .padding(.leading, sideOnRight ? farGap + panelRoom : side)
+                .padding(.trailing, sideOnRight ? side : farGap + panelRoom)
+                .padding(.top, navigationTop)
+                .zIndex(10)
+                .transition(.opacity)
             }
 
             // The bookmarks bar, under Dynamic Mode or above the page's card.
@@ -933,7 +938,7 @@ struct ContentView: View {
             Color.clear
         } else if browser.prefs.homeTheme != .off {
             HomeBackground(theme: browser.prefs.homeTheme, tuning: browser.prefs.homeTuning,
-                           image: browser.prefs.homeThemeImage)
+                           image: browser.prefs.homeThemeImage, shuffle: browser.prefs.homeShuffle)
                 .clipShape(Metrics.cardOutline(cardCorner, squareTop: rowsInCard))
         } else {
             EmptySpaceStage(browser: browser, corner: cards ? Metrics.cardRadius : 0)
@@ -941,13 +946,14 @@ struct ContentView: View {
     }
 
     private var showZenTopBar: Bool {
-        browser.prefs.sidebar && browser.prefs.zenTopBar && fullscreenTab == nil && (!browser.prefs.zenTopBarHidesWithFold || !browser.folded)
+        browser.zenBarInSight
     }
 
-    private var navigationTop: CGFloat { farGap }
+    private var navigationTop: CGFloat { showZenTopBar || rowsInCard ? farGap : 0 }
 
     private var bookmarksTop: CGFloat {
         if showZenTopBar { return navigationTop + ZenTopBar.height }
+        if toolbarShown { return navigationTop + toolbarHeight }
         if cards { return farGap / 2 }
         return band
     }
@@ -961,7 +967,7 @@ struct ContentView: View {
         // Dynamic Mode is drawn over the page, so its row is reserved
         // here too, from the same position it is drawn at: from
         // `navigationTop`, its own height tall (the fork's bar).
-        let zen = showZenTopBar ? navigationTop + ZenTopBar.height : 0
+        let zen = showZenTopBar ? (rowsInCard ? 0 : navigationTop) + ZenTopBar.height : 0
         let top = zen + toolbarHeight + (barShown ? BookmarksBar.height : 0)
         if cards {
             // Folded away, edge to edge (see `edgeToEdge`).
@@ -1073,7 +1079,7 @@ struct ContentView: View {
     /// The row above the page is up (Preferences.toolbar): not while a page
     /// fills the screen.
     private var toolbarShown: Bool {
-        browser.prefs.toolbar && fullscreenTab == nil
+        browser.prefs.toolbar && !browser.prefs.zenTopBar && fullscreenTab == nil
     }
 
     private var toolbarHeight: CGFloat {
@@ -1096,7 +1102,10 @@ struct ContentView: View {
     /// whole window and the rows are on its ground, as in the card, never a
     /// grey band across the top of it.
     private var rowGround: RowGround {
-        rowsInCard ? .card : cards && !edgeToEdge ? .frame : .own
+        if rowsInCard { return .card }
+        if farGap > 0 { return .frame }
+        if showZenTopBar && browser.prefs.toolbarPlacement == .integrated { return .continuous }
+        return .own
     }
 
     /// The room the page is laid out to leave them, which is not animated.
@@ -1224,7 +1233,7 @@ struct ContentView: View {
             // Keep the blank page's tiles with its field and use the page's
             // vertical room, with the full window's width.
             ZStack {
-                HomeGrid(browser: browser)
+                HomeGrid(browser: browser, fitted: true)
                 Omnibox(browser: browser, over: false, fitted: true, tab: browser.activeID)
             }
             .padding(.top, chrome.height)
@@ -1239,20 +1248,13 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .ignoresSafeArea()
                 }
-                HomeGrid(browser: browser)
+                let blank = browser.active?.isBlank ?? true
+                let high = blank && browser.prefs.newTabFieldHigh
+                if blank { HomeGrid(browser: browser, high: high) }
                 // The iPhone beta, a line under the field for now (IPhoneAsk.swift).
                 IPhoneAskNewTab(browser: browser)
-                // The field over a page, raised by ⌘L or ⌘K, and on an empty
-                // tab only for whoever asked for the field in the middle of
-                // the window. An empty tab otherwise draws none here: its
-                // address is typed in the address line itself, which ⌘L
-                // already prefers while the line is in sight, so a second
-                // field standing in the window only doubled it.
-                if browser.active?.isBlank == false || browser.blankFieldOnWindow {
-                    // Higher up on an empty tab for whoever asked (Settings ›
-                    // A new tab's field higher up); over a page it stays put.
-                    Omnibox(browser: browser, over: !(browser.active?.isBlank ?? true),
-                            high: browser.prefs.newTabFieldHigh && (browser.active?.isBlank ?? true))
+                if !blank || browser.showsBlankField {
+                    Omnibox(browser: browser, over: !blank, high: high)
                 }
             }
             .padding(.leading, sideOnRight ? 0 : column)
@@ -1689,12 +1691,7 @@ struct ContentView: View {
     /// only the browser (see fullscreenWatch).
     private var fullscreenTab: Tab? {
         _ = immersionRevision
-        guard browser.prefs.splitView else { return browser.active.flatMap { browser.fillsHere($0) ? $0 : nil } }
-        if let split = browser.activeSplit,
-           let immersed = browser.tabs.first(where: { split.contains($0.id) && browser.fillsHere($0) }) {
-            return immersed
-        }
-        return browser.active.flatMap { browser.fillsHere($0) ? $0 : nil }
+        return browser.fullscreenTabHere
     }
 
     /// The pages on screen, watched for full screen. The page alone too: left
@@ -2609,12 +2606,12 @@ struct ContentView: View {
         case "b" where shifted:
             withAnimation(Motion.glide) {
                 if browser.toggleSplitBookmarksBar() { return }
-                if browser.prefs.bookmarksBar || browser.prefs.bookmarksBarOnNewTab {
+                if browser.prefs.bookmarksBar || browser.prefs.bookmarksNewTabOnly {
                     browser.prefs.bookmarksBar = false
-                    browser.prefs.bookmarksBarOnNewTab = false
+                    browser.prefs.bookmarksNewTabOnly = false
                 } else {
                     browser.prefs.bookmarksBar = true
-                    browser.prefs.bookmarksBarOnNewTab = false
+                    browser.prefs.bookmarksNewTabOnly = false
                 }
             }
             return true

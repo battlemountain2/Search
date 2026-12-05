@@ -709,6 +709,11 @@ final class Browser: NSObject, ObservableObject {
     var blankFieldOnWindow: Bool {
         prefs.fieldOnWindow && active?.isBlank == true && activeSplit == nil && pageAhead == nil
     }
+    /// A blank pane keeps its field while choosing a split page, during an
+    /// explicit edit, or when there is no address bar to use.
+    var showsBlankField: Bool {
+        !editingInline && (blankFieldOnWindow || activeSplit != nil || editing || !addressLineInSight)
+    }
     /// The field is up over a peek: the window draws it, above the peek panel,
     /// rather than the page's pane, which the panel covers (see Peek.swift).
     var fieldOverPeek: Bool {
@@ -9828,7 +9833,7 @@ final class Browser: NSObject, ObservableObject {
             .dropFirst()
             .sink { [weak self, weak tab] _ in
                 guard let self, let tab, tab.id == activeID, activeSplit == nil,
-                      prefs.bookmarksBarOnNewTab || prefs.bookmarksNewTabOnly else { return }
+                      prefs.bookmarksNewTabOnly else { return }
                 objectWillChange.send()
             }
             .store(in: &tab.subscriptions)
@@ -10895,13 +10900,27 @@ final class Browser: NSObject, ObservableObject {
 
     // MARK: - the address field
 
+    var fullscreenTabHere: Tab? {
+        guard prefs.splitView else { return active.flatMap { fillsHere($0) ? $0 : nil } }
+        if let split = activeSplit,
+           let immersed = tabs.first(where: { split.contains($0.id) && fillsHere($0) }) {
+            return immersed
+        }
+        return active.flatMap { fillsHere($0) ? $0 : nil }
+    }
+
+    var zenBarInSight: Bool {
+        prefs.sidebar && prefs.zenTopBar && fullscreenTabHere == nil && (!folded || !prefs.zenTopBarHidesWithFold)
+    }
+
     /// The address bar kept in sight (Settings › Always show the address
     /// bar) is on screen: in the row above the page, which stays with the
     /// column folded away, or at the top of the column or before the tabs
     /// across the top while they are out. Not while a page fills the screen,
     /// nor in a column of icons, which has no room for it.
     var addressLineInSight: Bool {
-        guard prefs.addressLine, !frontFillsHere else { return false }
+        if prefs.sidebar && prefs.zenTopBar { return zenBarInSight }
+        guard active != nil, prefs.addressLine, fullscreenTabHere == nil else { return false }
         if prefs.toolbar { return true }
         if folded { return false }
         return !prefs.iconColumn
@@ -10913,7 +10932,8 @@ final class Browser: NSObject, ObservableObject {
     /// raised over the page, took the keys while the bar sat there unused
     /// (idea 1435). ⌘T's field stays where it is.
     func edit() {
-        inlineEdit = addressLineInSight
+        // The fork's sidebar opens its inline field on click and its page field on ⌘L.
+        inlineEdit = addressLineInSight && (prefs.zenTopBar || prefs.toolbar || !prefs.sidebar)
         // Again while it is up over the page: put away, as Escape would.
         if editing, !summoning, !launching, active?.isBlank == false {
             putAway()

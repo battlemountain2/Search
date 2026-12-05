@@ -387,7 +387,11 @@ struct SideBar: View {
                 } else if overHome {
                     Palette.ground.opacity(HomeBackground.chromeTint)
                 } else if browser.columnGround {
-                    onFrame ? Palette.frame : Palette.ground
+                    if onFrame {
+                        Palette.frame
+                    } else {
+                        VisualEffectView(material: .sidebar, blendingMode: .behindWindow)
+                    }
                 }
                 if landing { greys.hover }
                 // The space's colour, if it has one: over the ground, so the
@@ -513,7 +517,7 @@ struct SideBar: View {
                 }
                 // The page's address, when it is to be in sight here and
                 // not above the page (Toolbar).
-                if prefs.addressLine && !prefs.toolbar {
+                if prefs.addressLine && !prefs.toolbar && !prefs.zenTopBar {
                     let atAddress = prefs.extensionsAtAddressShown
                     AddressLine(browser: browser, height: prefs.sideRow,
                                 trailing: atAddress ? AnyView(ExtensionsAtAddress(browser: browser, width: width - 20,
@@ -1198,7 +1202,7 @@ struct SideBar: View {
     }
 
     /// The bookmarks bar in the column (SideBookmarks), when it is there.
-    private var showsMarks: Bool { prefs.sideBookmarks && !browser.bookmarks.isEmpty }
+    private var showsMarks: Bool { prefs.sideBookmarks && (!prefs.bookmarksNewTabOnly || browser.active?.isBlank == true) && !browser.bookmarks.isEmpty }
     private var marksHeight: CGFloat {
         guard showsMarks else { return 0 }
         let lines = SideBookmarks.lines(browser.bookmarks.roots, tiles: SideBookmarks.tiles(prefs, compact: icons),
@@ -2743,10 +2747,15 @@ private struct PinSquare: View, Equatable {
         .modifier(OptionClick { if !lettering { browser.optionClick(tab) } })
         // Put down, like ⌘W: close() is what knows a pin isn't removed.
         .overlay { MiddleClick { browser.close(tab) } }
-        .onHover { on in
-            hovering = on
-            // A glance at its page, when it is asked for (PinPreview.swift).
-            if !inMap { PinPreview.hover(on, tab: tab, in: browser) }
+        .onHover(perform: hoverPin)
+        .onDisappear {
+            hoverTask?.cancel()
+            showingHovercard = false
+        }
+        .popover(isPresented: $showingHovercard, hangingFrom: arrowEdge) {
+            TabHovercard(browser: browser, tab: tab, isHoveringCard: $isHoveringCard) {
+                showingHovercard = false
+            }
         }
         .contextMenu { TabMenu(browser: browser, tab: tab, close: { browser.close(tab) }) }
         // Another space's page draws its squares too: only this space's say
@@ -2761,7 +2770,7 @@ private struct PinSquare: View, Equatable {
     private func hoverPin(_ over: Bool) {
         hovering = over
         hoverTask?.cancel()
-        guard !lettering, !tab.isBlank else {
+        guard !inMap, prefs.pinPreviews, !lettering, !tab.isBlank else {
             showingHovercard = false
             return
         }

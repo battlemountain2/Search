@@ -231,8 +231,8 @@ private struct PaneLayers: View {
                 // The window draws its own field and, on a blank tab, the tiles
                 // under it. A second field here could take the keyboard.
                 if !browser.blankFieldOnWindow {
-                    if tab.isBlank { HomeGrid(browser: browser) }
-                    if !(browser.fieldOnWindow && !tab.isBlank), !browser.fieldOverPeek {
+                    if tab.isBlank { HomeGrid(browser: browser, fitted: true) }
+                    if !browser.fieldOnWindow, !browser.fieldOverPeek, !tab.isBlank || browser.showsBlankField {
                         Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id)
                     }
                 }
@@ -472,15 +472,16 @@ private struct OpenTabs: View {
 
     /// The Home grid's height and a gap, when this side shows it (HomeGrid,
     /// drawn only on the side you're on).
-    private var below: CGFloat {
+    private func below(width: CGFloat) -> CGFloat {
         guard browser.activeID == blank.id else { return 0 }
-        let grid = HomeGrid.height(browser)
+        let grid = browser.prefs.homeTiles ? HomeTiles.height(browser, width: width) : HomeGrid.height(browser, width: width)
         return grid > 0 ? grid + 20 : 0
     }
 
     var body: some View {
         let list = candidates
         GeometryReader { geo in
+            let width = min(Metrics.fieldWidth, max(0, geo.size.width - 28))
             if !list.isEmpty {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Or bring in an open tab")
@@ -494,11 +495,11 @@ private struct OpenTabs: View {
                 }
                 // As wide as the field, its rows' text under the field's.
                 .padding(.horizontal, 12)
-                .frame(width: min(Metrics.fieldWidth, max(0, geo.size.width - 28)), alignment: .leading)
+                .frame(width: width, alignment: .leading)
                 .frame(maxWidth: .infinity)
                 // Under the field, which stands 60 points above the middle,
                 // and under the Home grid when it stands there (#1381).
-                .offset(y: geo.size.height / 2 + 10 + below)
+                .offset(y: geo.size.height / 2 + 10 + below(width: width))
             }
         }
     }

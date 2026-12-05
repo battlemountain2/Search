@@ -197,7 +197,7 @@ struct ZenTopBar: View {
                 .buttonStyle(.plain)
                 .focusable(false)
                 .focusEffectDisabled()
-                .help("Click to edit URL or search inline   ⌘L for floating")
+                .help("Edit the address or search (⌘L)")
             }
 
             if highlighted, !isEditing, let tab {
@@ -326,7 +326,7 @@ struct ZenTopBar: View {
                     .buttonStyle(.plain)
                     .focusable(false)
                     .focusEffectDisabled()
-                    .help("Click to edit URL or search inline   ⌘L for floating")
+                    .help("Edit the address or search (⌘L)")
                 }
 
                 if let pwa = tab.pwa {
@@ -427,7 +427,7 @@ struct ZenTopBar: View {
                     .buttonStyle(.plain)
                     .focusable(false)
                     .focusEffectDisabled()
-                    .help("Click to search inline   ⌘L for floating")
+                    .help("Search or enter an address (⌘L)")
                 }
             }
             .padding(.leading, 7)
