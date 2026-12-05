@@ -421,16 +421,7 @@ struct SideBar: View {
                     }
                 }
 
-                // The spaces side by side, as pages: two fingers sideways move
-                // the one on screen and the next one together, the next one
-                // coming in as this one goes, with nothing between them.
-                if !icons, browser.librarySection != nil {
-                    LibraryDrawer(browser: browser, fetches: browser.fetches, loot: browser.loot, prefs: prefs)
-                        .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .leading)))
-                } else {
-                    pages
-                        .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { [browser] in browser.columnRows = $0 }
-                }
+                pagesOrLibrary
 
                 Spacer(minLength: 0)
             }
@@ -590,6 +581,23 @@ struct SideBar: View {
         .overlay(alignment: innerEdge) { if !icons || strip { edge } }
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
             browser.take(providers)
+        }
+    }
+
+    /// The spaces side by side, as pages, or the Library drawer over
+    /// them. Split out of the column for the type-checker, which timed
+    /// out on this conditional inside the column's builder.
+    @ViewBuilder
+    private var pagesOrLibrary: some View {
+        // The spaces side by side, as pages: two fingers sideways move
+        // the one on screen and the next one together, the next one
+        // coming in as this one goes, with nothing between them.
+        if !icons, browser.librarySection != nil {
+            LibraryDrawer(browser: browser, fetches: browser.fetches, loot: browser.loot, prefs: prefs)
+                .transition(.opacity.combined(with: .scale(scale: 0.985, anchor: .leading)))
+        } else {
+            pages
+                .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .global) }) { [browser] in browser.columnRows = $0 }
         }
     }
 
