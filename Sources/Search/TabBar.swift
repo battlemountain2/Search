@@ -1160,7 +1160,7 @@ private struct TabPill: View, Equatable {
         .modifier(ModifiedTabClick { if !editing { browser.extendTabSelection(to: tab, modifiers: $0) } })
         .modifier(OptionClick { if !editing { browser.optionClick(tab) } })
         .overlay { MiddleClick(act: close) }
-        .onHover { hovering = $0 }
+        .onHover(perform: hover)
         // The dwell starts again each time the tab becomes the one you're
         // on: picked by a click, the pointer is on it already.
         .task(id: compact && live && hovering) {
@@ -1169,7 +1169,16 @@ private struct TabPill: View, Equatable {
             if !Task.isCancelled { dwelled = true }
         }
         .onAppear { Bench.pillAppeared(tab.id) { hovering = $0 } }
-        .onDisappear { Bench.pillDisappeared(tab.id) }
+        .onDisappear {
+            hoverTask?.cancel()
+            showingHovercard = false
+            Bench.pillDisappeared(tab.id)
+        }
+        .popover(isPresented: $showingHovercard, hangingFrom: .bottom) {
+            TabHovercard(browser: browser, tab: tab, isHoveringCard: $isHoveringCard) {
+                showingHovercard = false
+            }
+        }
         .contextMenu { TabMenu(browser: browser, tab: tab, close: close) }
         .help(pinned || compact ? tab.label : "")
         // A pinned or compact pill has no title to give the line to, so
@@ -2431,6 +2440,10 @@ struct TabMenu: View {
                 .disabled(!tab.isWeb || tab.shy)
         }
         Button(tab.muted ? "Unmute Tab" : "Mute Tab") { tab.toggleMute() }
+        Button(tab.keepAwake ? "Allow Mac to Sleep" : "Keep Mac Awake",
+               systemImage: tab.keepAwake ? "moon.zzz" : "bolt.fill") {
+            browser.toggleKeepAwake(tab)
+        }
         CaptureMenuItems(tab: tab)
         // Its page let go of now, as it would be after half an hour unseen:
         // the row keeps its title and picture, and it loads again when gone
