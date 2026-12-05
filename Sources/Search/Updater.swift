@@ -366,6 +366,17 @@ final class Updater: ObservableObject {
         // plain one older builds read, holding the same file with its code
         // signature (build.sh). Only what comes out of it, checked, is read:
         // a feed a server or a hijacked answer made up is no feed at all.
+        //
+        // Scout, this fork, never gets that far: the feed names builds of
+        // Office Commun's Search, and this app is not that app. The two
+        // shared a bundle id until December 2026, and an upstream build
+        // took this one's place by updating it; Scout has its own id now
+        // (build.sh) and takes no updates at all. Every look for one — at
+        // launch, hourly, and by hand — comes through here, so the
+        // refusal is here: nothing is fetched, and there is never
+        // anything newer. Scout is updated by building it, the way it
+        // was built.
+        return nil
         guard let packed = await get(feed.appendingPathExtension("zip"), limit: 1 << 20),
               let data = await Task.detached(priority: .utility, operation: { Updater.opened(packed) }).value,
               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
