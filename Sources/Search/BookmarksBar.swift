@@ -3,14 +3,9 @@ import SwiftUI
 extension Browser {
     /// The bar above the page, as asked for the tab on screen and the fold.
     var bookmarksBarForTab: Bool {
-        guard prefs.bookmarksBar else { return false }
-        // Folded away, the bar goes with the tabs, except on a new tab when
-        // it is asked for on new tabs only: there it is the way to the
-        // bookmarks with the column out of sight (#1625).
-        if folded {
-            return prefs.sidebar && prefs.bookmarksNewTabOnly && active?.isBlank == true
-        }
-        return !prefs.bookmarksNewTabOnly || (active?.isBlank ?? true)
+        if let split = activeSplit { return splitBookmarksBarID == split.id }
+        if prefs.bookmarksNewTabOnly { return (active?.isBlank ?? true) && (!folded || prefs.sidebar) }
+        return prefs.bookmarksBar && !folded
     }
 }
 
@@ -102,10 +97,9 @@ struct BookmarksBar: View {
             }
             Button("Show Bookmarks…", systemImage: "book") { browser.bookmarking = true }
             Toggle(isOn: Binding(
-                get: { browser.prefs.bookmarksBarOnNewTab || browser.prefs.bookmarksNewTabOnly },
+                get: { browser.prefs.bookmarksNewTabOnly },
                 set: { on in
                     withAnimation(Motion.glide) {
-                        browser.prefs.bookmarksBarOnNewTab = on
                         browser.prefs.bookmarksNewTabOnly = on
                         if on { browser.prefs.bookmarksBar = false }
                     }
@@ -117,7 +111,6 @@ struct BookmarksBar: View {
             Button("Hide Bookmarks Bar", systemImage: "eye.slash") {
                 withAnimation(Motion.glide) {
                     browser.prefs.bookmarksBar = false
-                    browser.prefs.bookmarksBarOnNewTab = false
                     browser.prefs.bookmarksNewTabOnly = false
                 }
             }
@@ -140,7 +133,9 @@ struct BookmarksBar: View {
             }
         }
         .overlay(alignment: .bottom) {
-            if ground == .own { Rectangle().fill(Palette.hairline).frame(height: 1) }
+            if ground == .own && !browser.prefs.zenBorderless && !browser.prefs.zenTopBar {
+                Rectangle().fill(Palette.hairline).frame(height: 1)
+            }
         }
     }
 
