@@ -566,7 +566,8 @@ struct SideBar: View {
             }
             // One row for each tab playing out of sight, the newest on top.
             ForEach(browser.players, id: \.id) { tab in
-                PlayerRow(browser: browser, prefs: prefs, tab: tab)
+                PlayerRow(browser: browser, prefs: prefs, tab: tab,
+                          width: max(0, width - 20), previewedPlayer: $previewedPlayer)
                     .padding(.horizontal, 10)
                     .padding(.bottom, SideBar.playerGap)
                     .transition(.opacity)
