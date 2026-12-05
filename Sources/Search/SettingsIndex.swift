@@ -214,10 +214,10 @@ enum SettingsIndex {
 
         // Themes
         .init(id: "home.theme", group: "themes", icon: "photo.artframe",
-              title: "Home background", detail: "Paint the blank tab: a colour, a gradient or your own picture",
+              title: "Home background", detail: "Choose a painted wall, stickers, a colour, a gradient or your own picture",
               more: "Off by default. Drawn once and kept, so it costs nothing while you browse, and only the blank tab shows it. A picture you choose is copied inside Scout; nothing leaves your Mac.",
-              keys: ["home.theme", "home.theme.image", "home.tuning", "home.theme.behindSidebar"],
-              words: ["themes", "wallpaper", "background", "gradient", "colour", "color", "solid", "new tab", "image", "picture", "photo", "sidebar", "behind", "tab bar", "translucent"],
+              keys: ["home.theme", "home.theme.image", "home.tuning", "home.shuffle", "home.theme.behindSidebar"],
+              words: ["themes", "wallpaper", "painted walls", "stickers", "shuffle", "background", "gradient", "colour", "color", "solid", "new tab", "image", "picture", "photo", "sidebar", "behind", "tab bar", "translucent"],
               kind: .wide),
 
         // Appearance
@@ -288,6 +288,9 @@ enum SettingsIndex {
               title: "Loading line along the page's top", detail: "A thin line shows how far a page has loaded",
               more: "With the tabs down the side, across the top or folded away, a line along the page's top runs as far as the page has come and goes once it is there. Off, only the ring on the tab says a page is loading.",
               keys: ["fold.loadingLine"], words: ["loading", "progress", "line", "bar", "spinner", "indicator", "load", "hidden sidebar", "folded", "arc"]),
+        .init(id: "zen.borderless", group: "window", icon: "square.dashed",
+              title: "Borderless Web Canvas", detail: "Remove hairline separator lines around the web page and between sidebar and canvas",
+              keys: ["zen.borderless"], words: ["borderless", "no borders", "clean", "lines", "zen", "minimalist"]),
         .init(id: "layout.cards", group: "window", icon: "rectangle.inset.filled",
               title: "The page as a card", detail: "A little room around the page, with rounded corners",
               more: "Off, the page reaches the window's edges and the column is white with its hairline.",
@@ -405,15 +408,16 @@ enum SettingsIndex {
         .init(id: "bookmarks.bar", group: "tablook", icon: "bookmark",
               title: "Show the bookmarks bar", detail: "Your bookmarks in a row above the page",
               keys: ["bookmarks.bar"], words: ["favorites bar"]),
-        .init(id: "bookmarks.bar.newTab", group: "tablook", icon: "bookmark.circle",
-              title: "Show bookmarks on new tab", detail: "Show the bookmarks bar when opening a new blank tab",
-              keys: ["bookmarks.bar.newTab"], words: ["favorites bar", "new tab", "blank"]),
         .init(id: "bookmarks.side", group: "tablook", icon: "list.bullet.rectangle",
               title: "Show the bookmarks bar in the sidebar", detail: "At the top of the sidebar in every space, its folders opening inline",
               more: "A row for each bookmark and folder on the bar, before your pinned rows, instead of above the page. A click on a folder opens it inline, its bookmarks and folders indented under it, and another click folds it away; folders stay open as you left them. With the sidebar icons only, a folder opens as a menu, as on the bar.",
               keys: ["bookmarks.side"], words: ["favorites bar", "bookmarks toolbar", "sidebar", "column", "folders",
                                                  "inline", "tree", "expand", "nested", "fold", "outline"],
               parent: "bookmarks.bar"),
+        .init(id: "bookmarks.newTabOnly", group: "tablook", icon: "plus.square",
+              title: "Show the bookmarks bar only on new tabs", detail: "Hidden while a page is open, as Chrome and Edge can",
+              more: "The bar comes back as soon as the tab on screen is a new one, also with the column folded away.",
+              keys: ["bookmarks.newTabOnly"], words: ["favorites bar", "bookmarks toolbar", "new tab", "only", "hide", "chrome", "edge"]),
         .init(id: "bookmarks.extras", group: "tablook", icon: "bookmark",
               title: "Bookmarks bar", detail: "Icons only, or only on new tabs",
               kind: .wide, advanced: true),
@@ -421,10 +425,6 @@ enum SettingsIndex {
               title: "Show icons only on the bookmarks bar", detail: "Each bookmark as its site's icon, its name on hover",
               more: "Folders keep their names. With the bookmarks in the sidebar, they sit side by side there as tiles. A bookmark you renamed to nothing already shows its icon alone.",
               keys: ["bookmarks.iconsOnly"], words: ["favorites bar", "bookmarks toolbar", "favicons", "compact", "icon only", "names", "titles"], advanced: true, within: "bookmarks.extras"),
-        .init(id: "bookmarks.newTabOnly", group: "tablook", icon: "plus.square",
-              title: "Show the bookmarks bar only on new tabs", detail: "Hidden while a page is open, as Chrome and Edge can",
-              more: "The bar comes back as soon as the tab on screen is a new one, also with the column folded away.",
-              keys: ["bookmarks.newTabOnly"], words: ["favorites bar", "bookmarks toolbar", "new tab", "only", "hide", "chrome", "edge"], advanced: true, within: "bookmarks.extras"),
         .init(id: "motion.light", group: "motion", icon: "leaf",
               title: "Save power in Low Power Mode", detail: "Less animation when the Mac saves power or runs hot; idle tabs sleep sooner",
               more: "In Low Power Mode, or while the Mac runs hot. Pages are left as they are.",
@@ -491,7 +491,7 @@ enum SettingsIndex {
         .init(id: "home.grid", group: "newtabs", icon: "square.grid.4x3.fill",
               title: "Show the Home bookmarks on a new tab", detail: "The sites of your bookmark folder called Home, under the address field",
               more: "Make a folder called Home in Bookmarks and put sites in it: a blank tab shows up to 16 of them as tiles with their names, in the order you keep them.",
-              keys: ["home.grid"], words: ["home", "home page", "start page", "new tab", "speed dial", "favorites"], kind: .note, findOnly: true),
+              keys: ["home.grid"], words: ["home", "home page", "start page", "new tab", "speed dial", "favorites"]),
         .init(id: "home.tiles", group: "newtabs", icon: "square.grid.3x2",
               title: "Your sites on a new tab", detail: "Small chips of your sites under the address field; add, edit and move them there",
               more: "Click + to add a site, or right-click a tab and choose Add to New Tabs. Right-click a chip to edit or remove it, or click the × that shows on hover; drag chips to reorder them, or select one with Tab and press ⌘ with an arrow. Up to 12. They\u{2019}re kept in your bookmark folder called Home, so each profile has its own and they sync with your bookmarks. Private tabs show them but don\u{2019}t change them, and a new tab never fetches anything for them.",
@@ -523,6 +523,15 @@ enum SettingsIndex {
               title: "Open sized pop-ups in small windows", detail: "A site that asks for a small window gets one, not a tab",
               more: "A call, a sign-in or a chat asking for a window its size gets one, as in Safari. Pop-up blocking still applies.",
               keys: ["tabs.popupWindows"], words: ["popup", "pop-up", "window"], kind: .note, findOnly: true),
+        .init(id: "audio.exclusivity", group: "video", icon: "speaker.wave.2.fill",
+              title: "Smart Audio Exclusivity", detail: "Automatically pause background tabs when active tab begins playing media",
+              keys: ["audio.exclusivity"], words: ["audio", "sound", "mute", "pause", "music", "youtube", "media", "smart audio"]),
+        .init(id: "tabs.autoMuteBackground", group: "video", icon: "speaker.slash.fill",
+              title: "Mute background tabs automatically", detail: "Silence tabs that begin playing audio while hidden until you switch to them",
+              keys: ["tabs.autoMuteBackground"], words: ["auto mute", "mute", "background", "audio", "sound", "quiet"]),
+        .init(id: "hovercard.split", group: "tabbar", icon: "rectangle.split.2x1",
+              title: "Show Split View button on tab hover preview", detail: "Tile tabs side-by-side with 1 click directly from the tab hovercard",
+              keys: ["hovercard.split"], words: ["split view", "tile", "hovercard", "preview", "tabs"]),
         .init(id: "tabs.sleep", group: "memory", icon: "moon.zzz",
               title: "Sleep tabs you aren't using", detail: "A resting tab lets its page go and comes back where you left it",
               more: "Pinned tabs in the space you're in, sound, calls and anything typed stay awake. Right-click a site's card to keep it awake.",
@@ -595,6 +604,9 @@ enum SettingsIndex {
               keys: ["tabs.mirror"], words: ["mirror", "arc", "sync tabs", "shared tabs", "every window", "all windows", "same tabs", "windows"], advanced: true),
 
         // Browsing
+        .init(id: "copy.autoClean", group: "links", icon: "link.badge.plus",
+              title: "Auto Clean URL on copy", detail: "Automatically strip tracking parameters (utm_*, fbclid, si) when copying links",
+              keys: ["copy.autoClean"], words: ["clean link", "tracking", "utm", "strip parameters", "copy url", "clean url"]),
         .init(id: "search.engine", group: "search", icon: "magnifyingglass",
               title: "Search with", detail: "Where words that aren't an address go",
               keys: ["search.engine", "search.custom", "search.customSuggest"],
@@ -949,15 +961,11 @@ enum SettingsIndex {
               more: "Escape puts it away; the other button keeps it as a tab.",
               keys: ["links.peek", "links.peekClick"], words: ["preview", "shift click", "peek"]),
         .init(id: "peek.split", group: "mouse", icon: "rectangle.split.2x1",
-              title: "Peek and Split View", detail: "Peek stays with its tab, ⌥-click splits, split controls, a tab dropped on a tab",
+              title: "Peek and Split View", detail: "Peek stays with its tab, split controls, a tab dropped on a tab",
               kind: .wide, advanced: true),
         .init(id: "links.peek.stays", group: "mouse", icon: "eye.slash",
               title: "Peek stays with its tab", detail: "Another tab hides it, with its video and sound paused, and coming back shows it",
               keys: ["links.peek.stays"], words: ["peek", "keep peek", "switch tabs"], advanced: true, within: "peek.split"),
-        .init(id: "links.optionSplit", group: "mouse", icon: "rectangle.split.2x1",
-              title: "⌥-click a link opens it in Split View", detail: "Its page beside the one you're reading, as Open Link in Split View",
-              more: "Off, ⌥-click follows the link as a click does. In Safari it downloads the link instead.",
-              keys: ["links.optionSplit"], words: ["option click", "alt click", "split", "side by side", "link", "open beside"], advanced: true, within: "peek.split"),
         .init(id: "split.controls", group: "mouse", icon: "rectangle.split.2x1",
               title: "Controls over a page in Split View", detail: "Under the pointer: move it left or right, take it out of the split, or close it",
               more: "The same as the divider's right-click menu and the Tabs menu, closer to hand.",
@@ -1222,13 +1230,13 @@ enum SettingsIndex {
         case "tabs.sleep.selfSaving": return prefs.sleepsTabs
         case "sidebar.hides", "sidebar.slides", "sidebar.topbar", "sidebar.topbarHides", "layout.cards", "pins.list", "pins.asRow": return prefs.sidebar
         case "sidebar.topbarPlacement", "sidebar.topbarMatchesPage": return prefs.sidebar && prefs.zenTopBar
-        case "extensions.atAddress": return prefs.sidebar && !prefs.iconColumn && prefs.addressLine && !prefs.toolbar
+        case "extensions.atAddress": return prefs.sidebarAddressAvailable
         case "layout.cardsFullScreen", "zen.borderless": return prefs.sidebar && prefs.cards
         case "sidebar.floating": return prefs.sidebar && !prefs.cards
         case "window.squareFolded": return prefs.sidebar
         case "sidebar.icons.crossMiddle": return prefs.sidebar && (prefs.sideIcons || prefs.narrowsToIcons)
         case "address.width": return prefs.addressLine && !prefs.sidebar
-        case "address.place": return prefs.addressLine && prefs.sidebar
+        case "address.place": return prefs.addressLine && prefs.sidebar && !prefs.zenTopBar
         case "tabs.clickKeepsName": return prefs.addressLine && !prefs.iconColumn && !prefs.tabClickRenames
         // A click that edits nothing, or edits the name, has no card to leave out.
         case "tabs.clickRenames": return !prefs.iconColumn
@@ -1244,7 +1252,7 @@ enum SettingsIndex {
         case "bookmarks.side": return prefs.sidebar && prefs.bookmarksBar
         // Icons only: on the bar above the page or in the column alike.
         case "bookmarks.iconsOnly": return prefs.bookmarksBar
-        case "bookmarks.newTabOnly": return prefs.bookmarksBar && !prefs.sideBookmarks
+        case "bookmarks.newTabOnly": return !prefs.sideBookmarks
         case "passwords.fill.prove": return prefs.fillsPasswords
         case "passwords.apple.keep": return prefs.applePasswords
         case "toolbar.left", "tabs.compact": return !prefs.sidebar

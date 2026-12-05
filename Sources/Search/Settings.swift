@@ -1047,7 +1047,6 @@ struct SettingsPanel: View {
         case "glyph": Segmented(options: Glyph.allCases.map { ($0, $0.title) }, selection: $prefs.glyph)
         case "tabs.highContrast": Switch(on: $prefs.highContrastText)
         case "bookmarks.bar": Switch(on: $prefs.bookmarksBar)
-        case "bookmarks.bar.newTab": Switch(on: $prefs.bookmarksBarOnNewTab)
         case "bookmarks.iconsOnly": Switch(on: $prefs.bookmarksIconsOnly)
         case "bookmarks.newTabOnly": Switch(on: $prefs.bookmarksNewTabOnly)
         case "bookmarks.fromMenu":
@@ -1084,6 +1083,7 @@ struct SettingsPanel: View {
         case "tabs.closeWindowWithPage": Switch(on: $prefs.closesWindowWithLastPage)
         case "tabs.closeUnderField": Switch(on: $prefs.closeUnderField)
         case "tabs.closeGoesBack": Switch(on: $prefs.closeGoesBack)
+        case "home.grid": Switch(on: $prefs.homeGrid)
         case "home.tiles": Switch(on: $prefs.homeTiles)
         case "tabs.switcherBehindFirst": Switch(on: $prefs.switcherBehindFirst)
         case "tabs.switcherLeavesOutPins": Switch(on: $prefs.switcherLeavesOutPins)
@@ -1331,7 +1331,6 @@ struct SettingsPanel: View {
                 return (choice, label, AnyView(PeekChoicePicture(choice: choice)))
             }, selection: $prefs.peekChoice)
         case "links.peek.stays": Switch(on: $prefs.peekStays)
-        case "links.optionSplit": Switch(on: $prefs.optionClickSplits)
         case "split.controls": Switch(on: $prefs.splitControls)
         case "tabs.dropOnto": Switch(on: $prefs.splitsOnDrop)
         case "tabs.splitRow": Switch(on: $prefs.splitsSideBySide)

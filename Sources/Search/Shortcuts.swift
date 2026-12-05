@@ -381,13 +381,11 @@ struct Command: Identifiable {
         Command("bookmarks.bar", "Show Bookmarks Bar", .bookmarks, KeyCombo("b", shift: true)) { browser in
             withAnimation(Motion.glide) {
                 if browser.toggleSplitBookmarksBar() { return }
-                if browser.prefs.bookmarksBar || browser.prefs.bookmarksBarOnNewTab || browser.prefs.bookmarksNewTabOnly {
+                if browser.prefs.bookmarksBar || browser.prefs.bookmarksNewTabOnly {
                     browser.prefs.bookmarksBar = false
-                    browser.prefs.bookmarksBarOnNewTab = false
                     browser.prefs.bookmarksNewTabOnly = false
                 } else {
                     browser.prefs.bookmarksBar = true
-                    browser.prefs.bookmarksBarOnNewTab = false
                     browser.prefs.bookmarksNewTabOnly = false
                 }
             }

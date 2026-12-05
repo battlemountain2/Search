@@ -222,17 +222,16 @@ enum Retired {
         .init(key: "reader.follows", icon: "circle.righthalf.filled", title: "Reading mode follows light and dark", builtIn: true),
         .init(key: "pages.capture", icon: "camera.viewfinder", title: "Capture pages", builtIn: true),
         .init(key: "sites.styles", icon: "paintbrush", title: "Your own style for a site", builtIn: true),
-        .init(key: "home.grid", icon: "square.grid.4x3.fill", title: "Show the Home bookmarks on a new tab", builtIn: true),
         .init(key: "motion.light", icon: "leaf", title: "Save power in Low Power Mode", builtIn: true),
         .init(key: "float.minimize", icon: "minus.circle", title: "Minimize the floating video", builtIn: true),
         .init(key: "pins.folders", icon: "folder", title: "Folders in pinned rows", builtIn: true),
         .init(key: "pins.keep", icon: "pin.circle", title: "Pins keep their site", builtIn: true),
         .init(key: "pins.preview", icon: "rectangle.on.rectangle", title: "Preview pins on hover", builtIn: true),
         .init(key: "commandbar", icon: "chevron.right.square", title: "Address bar commands", builtIn: true),
-        .init(key: "newtab.recent", icon: "clock.arrow.circlepath", title: "Recent places in the new tab", builtIn: true),
+        .init(key: "newtab.recent", icon: "clock.arrow.circlepath", title: "Recent places in the new tab", builtIn: false),
         .init(key: "sidebar.player", icon: "play.circle", title: "What's playing in other tabs", builtIn: true),
         .init(key: "tabs.pinCounts", icon: "app.badge", title: "Show counts on pins", builtIn: true),
-        .init(key: "tabs.newAfterLast", icon: "plus.rectangle.on.rectangle", title: "Leave a new tab when the last tab closes", builtIn: true),
+        .init(key: "tabs.newAfterLast", icon: "plus.rectangle.on.rectangle", title: "Leave a new tab when the last tab closes", builtIn: false),
         .init(key: "meet.pip", icon: "person.2.crop.square.stack", title: "Google Meet's own mini window", builtIn: true),
         .init(key: "swipe.history", icon: "hand.draw", title: "Hold a swipe to pick from history", builtIn: true),
         .init(key: "update.notice", icon: "arrow.down.circle", title: "Show when an update is ready", builtIn: true),
@@ -291,7 +290,6 @@ extension Preferences {
         case "reader.follows": return \.readerFollowsLook
         case "pages.capture": return \.capturesPages
         case "sites.styles": return \.sitesStyles
-        case "home.grid": return \.homeGrid
         case Motion.lightKey: return \.lightMotion
         case "float.minimize": return \.floatMinimizes
         case "pins.folders": return \.pinFolders
@@ -381,6 +379,10 @@ final class Preferences: ObservableObject {
             else { store.removeObject(forKey: "home.theme.image") }
         }
     }
+    /// A different wall or sticker pack each day, from the chosen family.
+    @Published var homeShuffle: Bool {
+        didSet { store.set(homeShuffle, forKey: "home.shuffle") }
+    }
     /// Show the Home background behind the sidebar or tab strip on a blank
     /// tab, matching the Themes preview (#1807). Off unless turned on.
     @Published var homeThemeBehindSidebar: Bool {
@@ -420,10 +422,6 @@ final class Preferences: ObservableObject {
     /// Hides the Zen-style dynamic top bar when the sidebar is folded (⌘S) for full immersion.
     @Published var zenTopBarHidesWithFold: Bool {
         didSet { store.set(zenTopBarHidesWithFold, forKey: "zen.topbar.hidesFold") }
-    }
-    /// Darker smoked frosted glass for Zen-style deep contrast and readability.
-    @Published var zenDarkGlass: Bool {
-        didSet { store.set(zenDarkGlass, forKey: "zen.darkGlass") }
     }
     /// Borderless web card and sidebar for clean Zen appearance.
     @Published var zenBorderless: Bool {
@@ -665,7 +663,8 @@ final class Preferences: ObservableObject {
     /// The row above the page is drawn: the address in sight, put there,
     /// with the tabs down a side. Across the top, the strip has all of it.
     var toolbar: Bool { addressLine && sidebar && addressPlace == .page }
-    var extensionsAtAddressShown: Bool { extensionsAtAddress && sidebar && !iconColumn && addressLine && !toolbar }
+    var sidebarAddressAvailable: Bool { sidebar && !iconColumn && addressLine && !toolbar && !zenTopBar }
+    var extensionsAtAddressShown: Bool { extensionsAtAddress && sidebarAddressAvailable }
     /// The ground the card and the column sit on as glass: what is behind
     /// the window shows through, blurred (see Glass.swift). Off unless
     /// turned on.
@@ -1056,31 +1055,9 @@ final class Preferences: ObservableObject {
     @Published var shielded: Bool {
         didSet { store.set(shielded, forKey: "shield") }
     }
-    /// Enable external uBO / EasyList filter lists compiled into WebKit.
-    @Published var shieldEnhanced: Bool {
-        didSet { store.set(shieldEnhanced, forKey: "shield.enhanced") }
-    }
     /// Enable uBO-style page scriptlets and anti-adblock / sponsored-post cleaners.
     @Published var shieldScriptlets: Bool {
         didSet { store.set(shieldScriptlets, forKey: "shield.scriptlets") }
-    }
-    @Published var shieldListUBlock: Bool {
-        didSet { store.set(shieldListUBlock, forKey: "shield.list.ublock") }
-    }
-    @Published var shieldListEasyList: Bool {
-        didSet { store.set(shieldListEasyList, forKey: "shield.list.easylist") }
-    }
-    @Published var shieldListEasyPrivacy: Bool {
-        didSet { store.set(shieldListEasyPrivacy, forKey: "shield.list.easyprivacy") }
-    }
-    @Published var shieldListPeterLowe: Bool {
-        didSet { store.set(shieldListPeterLowe, forKey: "shield.list.peterlowe") }
-    }
-    @Published var shieldListAnnoyances: Bool {
-        didSet { store.set(shieldListAnnoyances, forKey: "shield.list.annoyances") }
-    }
-    @Published var shieldCustomFilters: String {
-        didSet { store.set(shieldCustomFilters, forKey: "shield.customFilters") }
     }
     /// Settings › Privacy › Prevent cross-site tracking, turned off: WebKit's
     /// tracking prevention off, as Safari's same switch does (see
@@ -1333,7 +1310,6 @@ final class Preferences: ObservableObject {
         }
     }
     /// A mouse wheel's notches glide instead of jumping (see WheelGlide.swift).
-    /// Off unless turned on.
     @Published var wheelGlides: Bool {
         didSet {
             store.set(wheelGlides, forKey: "wheel.smooth")
@@ -1611,15 +1587,6 @@ final class Preferences: ObservableObject {
     @Published var bookmarksBar: Bool {
         didSet { store.set(bookmarksBar, forKey: "bookmarks.bar") }
     }
-    /// Show bookmarks bar only on new blank tabs. Off unless asked for.
-    @Published var bookmarksBarOnNewTab: Bool {
-        didSet {
-            store.set(bookmarksBarOnNewTab, forKey: "bookmarks.bar.newTab")
-            if bookmarksBarOnNewTab != bookmarksNewTabOnly {
-                bookmarksNewTabOnly = bookmarksBarOnNewTab
-            }
-        }
-    }
     /// The bookmarks bar at the top of the column instead of above the page:
     /// a row for each of its bookmarks and folders, in every space, before
     /// the pinned rows. Off unless asked for; Settings › Appearance › Tabs.
@@ -1632,11 +1599,19 @@ final class Preferences: ObservableObject {
     @Published var bookmarksNewTabOnly: Bool {
         didSet {
             store.set(bookmarksNewTabOnly, forKey: "bookmarks.newTabOnly")
-            if bookmarksNewTabOnly != bookmarksBarOnNewTab {
-                bookmarksBarOnNewTab = bookmarksNewTabOnly
-            }
         }
     }
+    private static func readBookmarksNewTabOnly(_ store: UserDefaults) -> Bool {
+        let key = "bookmarks.newTabOnly"
+        let oldKey = "bookmarks.bar.newTab"
+        let on = store.bool(forKey: key) || store.bool(forKey: oldKey)
+        if store.object(forKey: oldKey) != nil {
+            store.set(on, forKey: key)
+            store.removeObject(forKey: oldKey)
+        }
+        return on
+    }
+
     /// Bookmark This Tab in a tab's right-click menu, and Bookmark This Page
     /// in the page's, beside ⇧⌘B. Off unless asked for.
     @Published var bookmarksFromMenu: Bool {
@@ -1927,10 +1902,7 @@ final class Preferences: ObservableObject {
     }
 
     /// A thin line along the page's top while it loads, with the tabs in
-    /// sight or folded away (idea 269, #1650). Off unless turned on (Drice,
-    /// 27 Nov 2026): always on in 1.0.22 it appeared by itself and could not
-    /// be turned off. Read with `bool`, so only a stored true, the switch
-    /// turned on by hand, counts; nothing else can turn it on.
+    /// sight or folded away (idea 269, #1650). On by default.
     @Published var showsLoadingLine: Bool {
         didSet { store.set(showsLoadingLine, forKey: "fold.loadingLine") }
     }
@@ -2089,6 +2061,7 @@ final class Preferences: ObservableObject {
         look = chosen
         homeTheme = store.string(forKey: "home.theme").flatMap(HomeTheme.stored) ?? .off
         homeThemeImage = store.string(forKey: "home.theme.image")
+        homeShuffle = store.bool(forKey: "home.shuffle")
         homeTuning = HomeTuning.read(store.string(forKey: "home.tuning")) ?? HomeTuning()
         homeThemeBehindSidebar = store.bool(forKey: "home.theme.behindSidebar")
         // Before the first window, and not deferred: the window that is about
@@ -2109,7 +2082,6 @@ final class Preferences: ObservableObject {
         toolbarMatchesPage = store.bool(forKey: "zen.topbar.matchPage")
         zenTopBarHidesWithFold = store.object(forKey: "zen.topbar.hidesFold") as? Bool ?? true
         screenshotsInDownloads = store.bool(forKey: Screenshots.key)
-        zenDarkGlass = store.object(forKey: "zen.darkGlass") as? Bool ?? true
         zenBorderless = store.object(forKey: "zen.borderless") as? Bool ?? true
         audioExclusivity = store.object(forKey: "audio.exclusivity") as? Bool ?? true
         autoMuteBackground = store.bool(forKey: "tabs.autoMuteBackground")
@@ -2127,7 +2099,7 @@ final class Preferences: ObservableObject {
         iconsTurnedByFold = store.bool(forKey: "sidebar.foldTurned")
         foldStaysPut = store.bool(forKey: "sidebar.foldStays")
         saysOpenedBehind = store.object(forKey: "fold.saysOpenedBehind") as? Bool ?? true
-        narrowsToIcons = store.object(forKey: "sidebar.narrowIcons") as? Bool ?? true
+        narrowsToIcons = store.bool(forKey: "sidebar.narrowIcons")
         narrowed = store.bool(forKey: "sidebar.narrowed")
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         showsPlayer = Retired.on("sidebar.player", store)
@@ -2176,10 +2148,10 @@ final class Preferences: ObservableObject {
         hidesProfileDoor = store.bool(forKey: "foot.profile.hidden")
         tabLife = TabLife(rawValue: store.integer(forKey: "tabs.close.after")) ?? .never
         sleepPace = SleepPace.chosen
-        showsLoadingLine = store.bool(forKey: "fold.loadingLine")
+        showsLoadingLine = store.object(forKey: "fold.loadingLine") as? Bool ?? true
         lazyTabs = store.bool(forKey: "tabs.lazy")
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
-        newTabAfterLast = Retired.on("tabs.newAfterLast", store)
+        newTabAfterLast = Retired.off("tabs.newAfterLast", store)
         keepWindowAfterLast = store.bool(forKey: "tabs.keepWindow")
         closesWindowWithLastPage = store.bool(forKey: "tabs.closeWindowWithPage") && !store.bool(forKey: "tabs.keepWindow")
         closeUnderField = store.bool(forKey: "tabs.closeUnderField")
@@ -2187,7 +2159,7 @@ final class Preferences: ObservableObject {
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
         undoReopensTab = Retired.on("tabs.undoReopens", store)
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
-        homeGrid = Retired.on("home.grid", store)
+        homeGrid = store.object(forKey: "home.grid") as? Bool ?? true
         homeTiles = store.bool(forKey: "home.tiles")
         switcherBehindFirst = store.bool(forKey: "tabs.switcherBehindFirst")
         switcherLeavesOutPins = store.bool(forKey: "tabs.switcherLeavesOutPins")
@@ -2229,15 +2201,8 @@ final class Preferences: ObservableObject {
         tabRowDoubleClickLikeTitleBar = store.bool(forKey: "tabs.doubleClickTitleBar")
         clearKeepsFront = store.bool(forKey: "tabs.clearKeepsFront")
         shielded = store.object(forKey: "shield") as? Bool ?? true
-        shieldEnhanced = store.object(forKey: "shield.enhanced") as? Bool ?? true
         shieldScriptlets = store.object(forKey: "shield.scriptlets") as? Bool ?? true
-        shieldListUBlock = store.object(forKey: "shield.list.ublock") as? Bool ?? true
-        shieldListEasyList = store.object(forKey: "shield.list.easylist") as? Bool ?? true
-        shieldListEasyPrivacy = store.object(forKey: "shield.list.easyprivacy") as? Bool ?? true
-        shieldListPeterLowe = store.object(forKey: "shield.list.peterlowe") as? Bool ?? true
-        shieldListAnnoyances = store.object(forKey: "shield.list.annoyances") as? Bool ?? false
-        shieldCustomFilters = store.string(forKey: "shield.customFilters") ?? ""
-        let keeps = store.object(forKey: "sites.keep") as? Bool ?? true
+        let keeps = store.bool(forKey: "sites.keep")
         keepsSignIns = keeps
         // Before the first page is loaded into the store.
         Store.keepsSignIns = keeps
@@ -2336,10 +2301,10 @@ final class Preferences: ObservableObject {
         let launcherOn = store.bool(forKey: "launcher.on")
         launcher = launcherOn
         launcherLittle = store.bool(forKey: "launcher.little")
-        launcherInSearch = store.bool(forKey: "launcher.inSearch")
+        launcherInSearch = store.object(forKey: "launcher.inSearch") as? Bool ?? true
         let launcherKeyDecoded = store.data(forKey: "launcher.key").flatMap { try? JSONDecoder().decode(LauncherKey.self, from: $0) }
         launcherKey = launcherOn && launcherKeyDecoded == nil ? .suggested : launcherKeyDecoded
-        recentInNewTab = Retired.on("newtab.recent", store)
+        recentInNewTab = Retired.off("newtab.recent", store)
         arcTabPopup = store.bool(forKey: "newtab.arc")
         returnTakesTop = store.bool(forKey: "field.top")
         // Built in, with no switch since 27 Nov 2026; a choice made before stands (see Retired).
@@ -2406,10 +2371,9 @@ final class Preferences: ObservableObject {
         asksSpaceForLinks = store.bool(forKey: "links.ask")
         linkChoices = (store.array(forKey: "links.ask.last") ?? []).compactMap(LinkChooser.Choice.init(plist:))
         bookmarksBar = store.bool(forKey: "bookmarks.bar")
-        bookmarksBarOnNewTab = store.bool(forKey: "bookmarks.bar.newTab")
         bookmarksInSidebar = store.bool(forKey: "bookmarks.side")
         bookmarksIconsOnly = store.bool(forKey: "bookmarks.iconsOnly")
-        bookmarksNewTabOnly = store.bool(forKey: "bookmarks.newTabOnly")
+        bookmarksNewTabOnly = Self.readBookmarksNewTabOnly(store)
         bookmarksFromMenu = store.bool(forKey: "bookmarks.fromMenu")
         goToSelection = store.object(forKey: "menu.goToSelection") as? Bool ?? true
         alwaysShowsDownloads = store.bool(forKey: "downloads.button")
@@ -2448,7 +2412,7 @@ final class Preferences: ObservableObject {
         // from 25 Nov, but each notch cost about four times the CPU and a
         // dozen GPU frames, and Safari doesn't smooth the wheel either. A
         // line saying on, written by someone who turned it on, stands.
-        let glides = store.object(forKey: "wheel.smooth") as? Bool ?? false
+        let glides = store.object(forKey: "wheel.smooth") as? Bool ?? true
         wheelGlides = glides
         WheelGlide.on = glides
         let bouncing = Retired.off("pages.bounce", store)
@@ -2532,6 +2496,7 @@ final class Preferences: ObservableObject {
         take(\.look, "look", store.string(forKey: "look").flatMap(Look.init), or: .system)
         take(\.homeTheme, "home.theme", store.string(forKey: "home.theme").flatMap(HomeTheme.stored), or: .off)
         take(\.homeThemeImage, store.string(forKey: "home.theme.image"))
+        take(\.homeShuffle, store.bool(forKey: "home.shuffle"))
         take(\.homeTuning, "home.tuning", HomeTuning.read(store.string(forKey: "home.tuning")), or: HomeTuning())
         take(\.homeThemeBehindSidebar, store.bool(forKey: "home.theme.behindSidebar"))
         take(\.navigationLeft, store.bool(forKey: "toolbar.left"))
@@ -2557,7 +2522,7 @@ final class Preferences: ObservableObject {
         take(\.foldsToIcons, store.bool(forKey: "sidebar.foldIcons"))
         take(\.iconCrossInMiddle, store.bool(forKey: "sidebar.icons.crossMiddle"))
         take(\.foldStaysPut, store.bool(forKey: "sidebar.foldStays"))
-        take(\.narrowsToIcons, store.object(forKey: "sidebar.narrowIcons") as? Bool ?? true)
+        take(\.narrowsToIcons, store.bool(forKey: "sidebar.narrowIcons"))
         take(\.narrowed, store.bool(forKey: "sidebar.narrowed"))
         take(\.sideWidth, "sidebar.width", (store.object(forKey: "sidebar.width") as? Double).map { CGFloat($0) }
             .flatMap { (Metrics.sideMin...Metrics.sideMax).contains($0) ? $0 : nil }, or: Metrics.side)
@@ -2593,11 +2558,10 @@ final class Preferences: ObservableObject {
         take(\.showsTabShortcuts, store.bool(forKey: "tabs.shortcuts"))
         take(\.spacesOnCommand, store.bool(forKey: Preferences.spacesOnCommandKey))
         take(\.bookmarksBar, store.bool(forKey: "bookmarks.bar"))
-        take(\.bookmarksBarOnNewTab, store.bool(forKey: "bookmarks.bar.newTab"))
         take(\.pinAsRow, store.bool(forKey: "pins.asRow"))
         take(\.bookmarksInSidebar, store.bool(forKey: "bookmarks.side"))
         take(\.bookmarksIconsOnly, store.bool(forKey: "bookmarks.iconsOnly"))
-        take(\.bookmarksNewTabOnly, store.bool(forKey: "bookmarks.newTabOnly"))
+        take(\.bookmarksNewTabOnly, Self.readBookmarksNewTabOnly(store))
         take(\.alwaysShowsDownloads, store.bool(forKey: "downloads.button"))
     }
 

@@ -231,8 +231,6 @@ enum WhatsNew {
                shown: { $0.usesSpaces }),
         Toggle(title: "Same tabs in every window", detail: "Every window lists the same open tabs, as Arc's sidebar does.",
                since: "1.0.15", get: { $0.mirrorsTabs }, set: { $0.mirrorsTabs = $1 }),
-        Toggle(title: "⌥-click a link opens it in Split View", detail: "Beside the page you're reading.",
-               since: "1.0.15", get: { $0.optionClickSplits }, set: { $0.optionClickSplits = $1 }),
         Toggle(title: "Slide the column in and out", detail: "An eased slide for ⌘S and the column that hides.",
                since: "1.0.15", get: { $0.slidesColumn }, set: { $0.slidesColumn = $1 }),
 
