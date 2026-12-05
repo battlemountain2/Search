@@ -260,7 +260,7 @@ final class HomeTilesTests: XCTestCase {
         let narrow = HomeTiles.lines(widths, in: 200)
         XCTAssertGreaterThan(narrow, lines, "more lines when narrow")
         XCTAssertEqual(HomeTiles.height(browser, width: 200), CGFloat(narrow) * h + CGFloat(narrow - 1) * g)
-        XCTAssertEqual(HomeGrid.height(browser), HomeTiles.height(browser), "what lies under it makes room for the chips")
+        XCTAssertEqual(HomeGrid.height(browser), 0, "site tiles take the place of the Home bookmark chips")
         // The wrap rule itself.
         XCTAssertEqual(HomeTiles.lines([], in: 100), 0)
         XCTAssertEqual(HomeTiles.lines([40, 40], in: 86), 1, "40 + 6 + 40 fits")

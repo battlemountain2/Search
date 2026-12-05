@@ -105,7 +105,7 @@ final class LauncherTests: XCTestCase {
     /// Also with Search in front (#1970): off unless turned on, and on, the
     /// key is the launcher's with a window of Search's in front as well.
     func testAlsoWithSearchInFrontIsOffUnlessTurnedOn() {
-        XCTAssertFalse(Preferences().launcherInSearch)
+        XCTAssertTrue(Preferences().launcherInSearch)
         let prefs = Shared.prefs
         let saved = (prefs.launcher, prefs.launcherKey, prefs.launcherLittle, prefs.launcherInSearch)
         defer { (prefs.launcher, prefs.launcherKey, prefs.launcherLittle, prefs.launcherInSearch) = saved }

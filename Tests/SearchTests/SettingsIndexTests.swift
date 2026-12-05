@@ -84,11 +84,9 @@ final class SettingsIndexTests: XCTestCase {
         }
     }
 
-    /// The loading line (27 Nov 2026): off, however 1.0.21 or 1.0.22 left
-    /// things; only a switch turned on by hand counts.
-    func testLoadingLineOffUnlessTurnedOn() {
+    func testLoadingLineDefaultsOnAndHonorsSavedChoices() {
         fresh {
-            XCTAssertFalse(Preferences().showsLoadingLine)
+            XCTAssertTrue(Preferences().showsLoadingLine)
             XCTAssertNil(Store.settings.object(forKey: "fold.loadingLine"), "nothing written for the default")
             Store.settings.set(false, forKey: "fold.loadingLine")
             XCTAssertFalse(Preferences().showsLoadingLine)
@@ -398,14 +396,11 @@ final class SettingsIndexTests: XCTestCase {
         XCTAssertTrue(SettingsIndex.find("export spaces").contains { $0.id == "general.exportSpaces" })
     }
 
-    /// Home background: Off, Solid colour, Gradient and Image. A wall or the
-    /// stickers left by an earlier build reads as Off, and its line stays.
-    func testRetiredHomeThemesReadAsOff() {
-        XCTAssertEqual(HomeTheme.Family.allCases.map(\.title), ["Off", "Solid colour", "Gradient", "Image"])
-        for name in ["openRoad", "monsoonForest", "stickers"] {
-            XCTAssertEqual(HomeTheme.stored(name), .off, name)
+    func testPaintedHomeThemesAndShuffleSurviveReload() {
+        XCTAssertEqual(HomeTheme.Family.allCases.map(\.title), ["Off", "Wall painting", "Stickers", "Solid colour", "Gradient", "Image"])
+        for theme in HomeTheme.allCases {
+            XCTAssertEqual(HomeTheme.stored(theme.rawValue), theme)
         }
-        XCTAssertEqual(HomeTheme.stored("gradient"), .gradient)
         XCTAssertNil(HomeTheme.stored("not-a-theme"))
         let keys = ["home.theme", "home.shuffle", "home.tuning"]
         let saved = keys.map { ($0, Store.settings.object(forKey: $0)) }
@@ -414,10 +409,11 @@ final class SettingsIndexTests: XCTestCase {
         Store.settings.set(true, forKey: "home.shuffle")
         Store.settings.set(#"{"pack":"ocean","intensity":0.5}"#, forKey: "home.tuning")
         let prefs = Preferences()
-        XCTAssertEqual(prefs.homeTheme, .off)
-        XCTAssertFalse(HomeBackground.behind(prefs))
+        XCTAssertEqual(prefs.homeTheme, .stickers)
+        XCTAssertTrue(HomeBackground.behind(prefs))
+        XCTAssertTrue(prefs.homeShuffle)
         prefs.reread()
-        XCTAssertEqual(prefs.homeTheme, .off)
+        XCTAssertEqual(prefs.homeTheme, .stickers)
         XCTAssertEqual(Store.settings.string(forKey: "home.theme"), "stickers", "the line is left as it was")
         XCTAssertEqual(Store.settings.object(forKey: "home.shuffle") as? Bool, true)
         XCTAssertEqual(prefs.homeTuning.pack, .ocean, "the pack is still read, so it is written back with the rest")

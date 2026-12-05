@@ -2,10 +2,7 @@ import AppKit
 import XCTest
 @testable import Search
 
-/// #1577: the last tab that isn't a pin closed, with only pins beside it,
-/// leaves a new tab rather than taking you into a pin, as it comes, with
-/// nothing set (Settings › Tabs › Leave a new tab when the last tab closes,
-/// on since 26 Nov 2026). Turned off, a pin is picked, as before.
+/// Closing the last loose tab with pins still open (#1577).
 @MainActor
 final class LastTabNewTabTests: XCTestCase {
     override class func setUp() {
@@ -13,14 +10,14 @@ final class LastTabNewTabTests: XCTestCase {
         super.setUp()
     }
 
-    func testOnAsItComes() {
+    func testDefaultsOffAndHonorsSavedChoices() {
         let store = Store.settings
         let saved = store.object(forKey: "tabs.newAfterLast")
         defer { if let saved { store.set(saved, forKey: "tabs.newAfterLast") } else { store.removeObject(forKey: "tabs.newAfterLast") } }
         store.removeObject(forKey: "tabs.newAfterLast")
+        XCTAssertFalse(Preferences().newTabAfterLast)
+        store.set(true, forKey: "tabs.newAfterLast")
         XCTAssertTrue(Preferences().newTabAfterLast)
-        store.set(false, forKey: "tabs.newAfterLast")
-        XCTAssertFalse(Preferences().newTabAfterLast, "turned off, it stays off")
     }
 
     func testTheLastTabBesidePinsLeavesANewTab() throws {

@@ -77,10 +77,11 @@ final class AddressLineLaunchTests: XCTestCase {
     // MARK: - ⌘L goes to the bar on screen (idea 1435)
 
     /// A window with the bar in `place`, on a new tab's blank page.
-    private func blank(sidebar: Bool, place: AddressPlace = .side, line: Bool = true) throws -> (Browser, () -> Void) {
+    private func blank(sidebar: Bool, place: AddressPlace = .side, line: Bool = true, zen: Bool = false) throws -> (Browser, () -> Void) {
         _ = NSApplication.shared
         let prefs = Shared.prefs
-        let before = (prefs.sidebar, prefs.addressLine, prefs.addressPlace, prefs.sideIcons)
+        let before = (prefs.sidebar, prefs.addressLine, prefs.addressPlace, prefs.sideIcons, prefs.zenTopBar)
+        prefs.zenTopBar = zen
         prefs.sidebar = sidebar
         prefs.addressLine = line
         prefs.addressPlace = place
@@ -93,7 +94,7 @@ final class AddressLineLaunchTests: XCTestCase {
         XCTAssertFalse(browser.editing, "a new tab's own field, not ⌘L's")
         return (browser, {
             browser.closeAll()
-            (prefs.sidebar, prefs.addressLine, prefs.addressPlace, prefs.sideIcons) = before
+            (prefs.sidebar, prefs.addressLine, prefs.addressPlace, prefs.sideIcons, prefs.zenTopBar) = before
         })
     }
 
@@ -137,11 +138,12 @@ final class AddressLineLaunchTests: XCTestCase {
         XCTAssertTrue(browser.editingInline)
     }
 
-    func testCommandLGoesToTheBarAtTheTopOfTheColumn() throws {
+    func testSidebarWithoutZenKeepsTheForksCommandLField() throws {
         let (browser, done) = try blank(sidebar: true, place: .side)
         defer { done() }
+        XCTAssertTrue(browser.addressLineInSight)
         browser.edit()
-        XCTAssertTrue(browser.editingInline)
+        XCTAssertFalse(browser.editingInline)
         browser.dismiss()
         // A column of icons has no bar, nor a folded one.
         browser.prefs.sideIcons = true
@@ -152,6 +154,14 @@ final class AddressLineLaunchTests: XCTestCase {
         browser.edit()
         XCTAssertTrue(browser.editing)
         XCTAssertFalse(browser.editingInline)
+    }
+
+    func testZenOwnsCommandLEvenWhenTheSidebarAddressIsOff() throws {
+        let (browser, done) = try blank(sidebar: true, line: false, zen: true)
+        defer { done() }
+        browser.edit()
+        XCTAssertTrue(browser.editingInline)
+        XCTAssertFalse(browser.prefs.sidebarAddressAvailable)
     }
 
     func testCommandLWithoutTheBarKeepsItsField() throws {

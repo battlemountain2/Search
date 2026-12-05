@@ -16,11 +16,9 @@ final class DefaultsOnTests: XCTestCase {
     static let keys = ["privacy.httpsFirst", "tabs.undoReopens", "video.keys", "tabs.popupWindows", "tabs.frontBeside",
                        "tabs.swipeBackCloses", "reader.follows", "pages.capture", "sites.styles",
                        "home.grid", Motion.lightKey, "float.minimize", "pins.folders", "commandbar",
-                       "sidebar.player", "tabs.pinCounts", "tabs.newAfterLast", "menu.goToSelection"]
+                       "sidebar.player", "tabs.pinCounts", "fold.loadingLine", "wheel.smooth", "menu.goToSelection"]
     /// Still off unless turned on.
-    /// "wheel.smooth" was on from 25 Nov 2026 until 27 Nov: off again, it
-    /// cost about four times the CPU per notch.
-    static let offKeys = ["fold.loadingLine", "search.suggest", "pages.bounce", "passwords.fill.prove", "tabs.lazy", "links.little.tabs", "wheel.smooth"]
+    static let offKeys = ["tabs.newAfterLast", "search.suggest", "pages.bounce", "passwords.fill.prove", "tabs.lazy", "links.little.tabs"]
 
     private func read(_ prefs: Preferences) -> [String: Bool] {
         ["privacy.httpsFirst": prefs.triesHTTPSFirst && HTTPSFirst.on,
@@ -39,7 +37,8 @@ final class DefaultsOnTests: XCTestCase {
          "commandbar": prefs.commandBar,
          "sidebar.player": prefs.showsPlayer,
          "tabs.pinCounts": prefs.showsPinCounts,
-         "tabs.newAfterLast": prefs.newTabAfterLast,
+         "wheel.smooth": prefs.wheelGlides && WheelGlide.on,
+         "fold.loadingLine": prefs.showsLoadingLine,
          "menu.goToSelection": prefs.goToSelection]
     }
 
@@ -63,9 +62,8 @@ final class DefaultsOnTests: XCTestCase {
         XCTAssertFalse(fresh.bounces)
         XCTAssertFalse(fresh.asksBeforeFilling)
         XCTAssertFalse(fresh.lazyTabs)
-        XCTAssertFalse(fresh.showsLoadingLine, "the loading line is off unless turned on")
+        XCTAssertFalse(fresh.newTabAfterLast)
         XCTAssertFalse(fresh.linksFindTabs)
-        XCTAssertFalse(fresh.wheelGlides || WheelGlide.on, "smooth wheel off unless turned on")
         XCTAssertNil(store.object(forKey: "wheel.smooth"), "nothing written for the default")
         // Read where they are used, outside Preferences, the same way.
         Motion.testLowPower = true
@@ -93,12 +91,10 @@ final class DefaultsOnTests: XCTestCase {
     /// earlier build left: what someone who never touched them gets. Since
     /// 28 Nov 2026 a line is read for everyone (testEarlierChoicesStand).
     static let retiredOn = ["tabs.undoReopens", "video.keys", "tabs.popupWindows", "tabs.frontBeside", "tabs.swipeBackCloses",
-                            "reader.follows", "pages.capture", "sites.styles", "home.grid", Motion.lightKey, "float.minimize",
-                            "pins.folders", "commandbar", "sidebar.player", "tabs.pinCounts", "tabs.newAfterLast",
-                            "meet.pip", "pins.preview", "swipe.history", UpdateNotice.key, "pins.home", "pins.peek",
-                            // Off until 27 Nov 2026, on for everyone since.
-                            "newtab.recent"]
-    static let retiredOff = ["tabs.reading", "tabs.give", "reader.twins", "field.hidesPage", "tabs.clickAddressOnly", "pages.bounce"]
+                            "reader.follows", "pages.capture", "sites.styles", Motion.lightKey, "float.minimize",
+                            "pins.folders", "commandbar", "sidebar.player", "tabs.pinCounts",
+                            "meet.pip", "pins.preview", "swipe.history", UpdateNotice.key, "pins.home", "pins.peek"]
+    static let retiredOff = ["tabs.newAfterLast", "newtab.recent", "tabs.reading", "tabs.give", "reader.twins", "field.hidesPage", "tabs.clickAddressOnly", "pages.bounce"]
 
     func testRetiredSwitchesAreFixedWhateverTheLineSays() {
         let store = Store.settings
@@ -117,12 +113,12 @@ final class DefaultsOnTests: XCTestCase {
         func check(_ prefs: Preferences, _ said: String) {
             XCTAssertTrue(prefs.undoReopensTab && prefs.videoKeys && VideoKeys.on && prefs.popupWindows
                           && prefs.frontLinksBeside && prefs.swipeBackCloses && prefs.readerFollowsLook, said)
-            XCTAssertTrue(prefs.capturesPages && prefs.sitesStyles && SiteStyles.shared.on && prefs.homeGrid, said)
+            XCTAssertTrue(prefs.capturesPages && prefs.sitesStyles && SiteStyles.shared.on, said)
             XCTAssertTrue(prefs.lightMotion && prefs.floatMinimizes && Float.minimizes && prefs.pinFolders, said)
-            XCTAssertTrue(prefs.commandBar && prefs.showsPlayer && prefs.showsPinCounts && prefs.newTabAfterLast, said)
+            XCTAssertTrue(prefs.commandBar && prefs.showsPlayer && prefs.showsPinCounts, said)
             XCTAssertTrue(prefs.meetPiP && MeetPiP.on && prefs.pinPreviews && prefs.holdsHistory && PageView.holdsHistory, said)
             XCTAssertTrue(prefs.showsUpdateReady && prefs.pinsKeepSite && prefs.pinsGoHome && prefs.pinsPeek, said)
-            XCTAssertTrue(prefs.recentInNewTab, said)
+            XCTAssertFalse(prefs.recentInNewTab || prefs.newTabAfterLast, said)
             XCTAssertFalse(prefs.showsReading || prefs.tabsGive || prefs.readsTwins || prefs.fieldHidesPage
                            || prefs.tabClickAddressOnly || prefs.bounces || Swipe.bounces, said)
             Motion.testLowPower = true
@@ -246,11 +242,12 @@ final class DefaultsOnTests: XCTestCase {
         prefs = Preferences()
         XCTAssertFalse(prefs.undoReopensTab || prefs.videoKeys || VideoKeys.on || prefs.popupWindows
                        || prefs.frontLinksBeside || prefs.swipeBackCloses || prefs.readerFollowsLook)
-        XCTAssertFalse(prefs.capturesPages || prefs.sitesStyles || SiteStyles.shared.on || prefs.homeGrid)
+        XCTAssertFalse(prefs.capturesPages || prefs.sitesStyles || SiteStyles.shared.on)
         XCTAssertFalse(prefs.lightMotion || prefs.floatMinimizes || Float.minimizes || prefs.pinFolders)
-        XCTAssertFalse(prefs.commandBar || prefs.showsPlayer || prefs.showsPinCounts || prefs.newTabAfterLast)
+        XCTAssertFalse(prefs.commandBar || prefs.showsPlayer || prefs.showsPinCounts)
         XCTAssertFalse(prefs.meetPiP || MeetPiP.on || prefs.pinPreviews || prefs.holdsHistory || PageView.holdsHistory)
-        XCTAssertFalse(prefs.showsUpdateReady || prefs.pinsKeepSite || prefs.recentInNewTab)
+        XCTAssertFalse(prefs.showsUpdateReady || prefs.pinsKeepSite)
+        XCTAssertTrue(prefs.newTabAfterLast && prefs.recentInNewTab)
         XCTAssertTrue(prefs.showsReading && prefs.tabsGive && prefs.readsTwins && prefs.fieldHidesPage
                       && prefs.tabClickAddressOnly && prefs.bounces && Swipe.bounces)
         Motion.testLowPower = true

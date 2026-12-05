@@ -24,7 +24,8 @@ final class PeekAddressTests: XCTestCase {
     ) throws -> (Browser, Search.Tab, Search.Tab, () -> Void) {
         _ = NSApplication.shared
         let prefs = Shared.prefs
-        let before = (prefs.splitView, prefs.fieldOnWindow, prefs.addressLine, prefs.peekStays)
+        let before = (prefs.splitView, prefs.fieldOnWindow, prefs.addressLine, prefs.peekStays, prefs.sidebar)
+        prefs.sidebar = false
         prefs.splitView = splitView
         prefs.fieldOnWindow = fieldOnWindow
         prefs.addressLine = addressLine
@@ -40,7 +41,7 @@ final class PeekAddressTests: XCTestCase {
         XCTAssertTrue(browser.peekInFront)
         return (browser, tab, peek, {
             browser.closeAll()
-            (prefs.splitView, prefs.fieldOnWindow, prefs.addressLine, prefs.peekStays) = before
+            (prefs.splitView, prefs.fieldOnWindow, prefs.addressLine, prefs.peekStays, prefs.sidebar) = before
         })
     }
 

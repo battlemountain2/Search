@@ -1,7 +1,7 @@
 import XCTest
 @testable import Search
 
-/// Narrow to icons, on unless turned off (Advanced): the column is never drawn under the line with titles, and pulled
+/// With Narrow to icons on (Advanced), the column is never drawn under the line with titles, and pulled
 /// under it is the strip of icons until it is pulled back out. On the
 /// model only.
 @MainActor
@@ -24,11 +24,8 @@ final class NarrowStripTests: XCTestCase {
         for (key, value) in saved { Store.settings.set(value, forKey: key) }
     }
 
-    /// On for everyone who never touched it; since 1 Dec 2026 a switch again,
-    /// under Advanced beside the sidebar button (idea 1583), so an off line is
-    /// followed in every world and the row is no longer an earlier choice.
-    func testOnForEveryoneAndASwitch() {
-        XCTAssertTrue(Preferences().narrowsToIcons)
+    func testNarrowingDefaultsOffAndHasASwitch() {
+        XCTAssertFalse(Preferences().narrowsToIcons)
         Store.settings.set(false, forKey: "sidebar.narrowIcons")
         XCTAssertFalse(Preferences().narrowsToIcons, "an off line is followed")
         Retired.honoured = false
@@ -39,7 +36,7 @@ final class NarrowStripTests: XCTestCase {
         XCTAssertEqual(row?.advanced, true)
         XCTAssertEqual(row?.findOnly, false)
         XCTAssertEqual(row?.within, "window.column")
-        Store.settings.removeObject(forKey: "sidebar.narrowIcons")
+        Store.settings.set(true, forKey: "sidebar.narrowIcons")
         let prefs = Preferences()
         prefs.sideWidth = Metrics.sideMin - 30
         XCTAssertEqual(prefs.columnWidth, Metrics.sideMin)
