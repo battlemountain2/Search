@@ -8,6 +8,22 @@ import WebKit
 /// itself is on. The shape this wants in the end is per-site sheets living
 /// outside the core (see Prototype/glass-bleed.md); what belongs here is
 /// the hook, not the taste.
+
+/// Temporary NS-018 diagnostics: appends one line per call to
+/// /tmp/search-glass-debug.log so the fleet can read the bleed's live
+/// decisions over SSH. Debug branch only; never for the prototype branch.
+func glassDebug(_ s: String) {
+    let line = "\(Date()) \(s)\n"
+    let url = URL(fileURLWithPath: "/tmp/search-glass-debug.log")
+    if let h = try? FileHandle(forWritingTo: url) {
+        h.seekToEndOfFile()
+        if let d = line.data(using: .utf8) { h.write(d) }
+        try? h.close()
+    } else {
+        try? line.write(to: url, atomically: true, encoding: .utf8)
+    }
+}
+
 enum GlassBleed {
     /// Sites the prototype knows, by host suffix.
     private static let hosts = ["youtube.com"]
@@ -21,7 +37,9 @@ enum GlassBleed {
     /// when this page keeps its own: glass off, bleed off, or a site the
     /// prototype doesn't know.
     @MainActor static func script(for host: String?) -> String? {
-        guard Shared.prefs.glass, Shared.prefs.glassBleed, knows(host) else { return nil }
+        let ok = Shared.prefs.glass && Shared.prefs.glassBleed && knows(host)
+        glassDebug("script(for: \(host ?? "nil")) glass=\(Shared.prefs.glass) bleed=\(Shared.prefs.glassBleed) knows=\(knows(host)) -> \(ok ? "SHEET" : "nil")")
+        guard ok else { return nil }
         return page
     }
 
@@ -38,6 +56,7 @@ enum GlassBleed {
             web.setValue(false, forKey: "drawsBackground")
             web.underPageBackgroundColor = .clear
             bled = web
+            glassDebug("apply(on) view=\(ObjectIdentifier(web)) drawsBackground now \(String(describing: web.value(forKey: "drawsBackground"))) underPage=\(String(describing: web.underPageBackgroundColor))")
         } else if bled === web {
             web.setValue(true, forKey: "drawsBackground")
             web.underPageBackgroundColor = nil
