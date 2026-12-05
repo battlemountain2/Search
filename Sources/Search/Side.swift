@@ -278,6 +278,34 @@ struct SideBar: View {
 
     var body: some View {
         let _ = Bench.count("sidebar")
+        columnCore
+        // Another space's row comes in all at once, as a swipe lands it
+        // (SpaceSwipe.slide): the glide and settle below, made for a tab or
+        // two moving, took every row of both spaces out and in, the longer
+        // the row the slower. Inside them, so it has the last word; and
+        // over the rows' own, so a row given another space's tab (see
+        // Browser.rowKey) takes it at once, rather than fading its title
+        // over and gliding the ground of the tab in front across from the
+        // row that had it.
+        .transaction(value: browser.spaceID) {
+            $0.animation = nil
+            $0.disablesAnimations = true
+        }
+        .animation(Motion.quick, value: landing)
+        .animation(Motion.quick, value: browser.players.map(\.id))
+        .animation(Motion.glide, value: browser.activeID)
+        .animation(Motion.glide, value: browser.editingTab)
+        .animation(Motion.settle, value: browser.tabs.map(\.id))
+        .animation(Motion.settle, value: browser.pinnedCount)
+        // The last square made the first row changes nothing in the row's
+        // order; only how many of each there are.
+        .animation(Motion.settle, value: browser.listedPins.count)
+    }
+
+    /// The column itself, split out of `body` so the type-checker can
+    /// digest the modifier chain in two pieces: the whole chain in one
+    /// expression timed out at the space-change transaction.
+    private var columnCore: some View {
         ZStack(alignment: .top) {
             // Not under the card for a new space: it isn't made of views that
             // would take the click first.
@@ -563,27 +591,6 @@ struct SideBar: View {
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
             browser.take(providers)
         }
-        // Another space's row comes in all at once, as a swipe lands it
-        // (SpaceSwipe.slide): the glide and settle below, made for a tab or
-        // two moving, took every row of both spaces out and in, the longer
-        // the row the slower. Inside them, so it has the last word; and
-        // over the rows' own, so a row given another space's tab (see
-        // Browser.rowKey) takes it at once, rather than fading its title
-        // over and gliding the ground of the tab in front across from the
-        // row that had it.
-        .transaction(value: browser.spaceID) {
-            $0.animation = nil
-            $0.disablesAnimations = true
-        }
-        .animation(Motion.quick, value: landing)
-        .animation(Motion.quick, value: browser.players.map(\.id))
-        .animation(Motion.glide, value: browser.activeID)
-        .animation(Motion.glide, value: browser.editingTab)
-        .animation(Motion.settle, value: browser.tabs.map(\.id))
-        .animation(Motion.settle, value: browser.pinnedCount)
-        // The last square made the first row changes nothing in the row's
-        // order; only how many of each there are.
-        .animation(Motion.settle, value: browser.listedPins.count)
     }
 
     /// The column's menu, for a right-click where nothing else has one.
