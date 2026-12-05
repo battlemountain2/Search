@@ -1199,8 +1199,9 @@ struct ContentView: View {
         .animation(Motion.settle, value: browser.cardOffering)
     }
 
-    /// The address field: raised over a page by ⌘L or ⌘K, and standing on its
-    /// own whenever a tab has nowhere to be yet.
+    /// The address field: raised over a page by ⌘L or ⌘K. An empty tab has
+    /// none standing here unless the field in the middle of the window is
+    /// asked for; its address goes in the address line instead.
     @ViewBuilder
     private var field: some View {
         // SplitStage draws fields within their panes. Draw window-centred
@@ -1233,10 +1234,18 @@ struct ContentView: View {
                 HomeGrid(browser: browser)
                 // The iPhone beta, a line under the field for now (IPhoneAsk.swift).
                 IPhoneAskNewTab(browser: browser)
-                // Higher up on an empty tab for whoever asked (Settings ›
-                // A new tab's field higher up); over a page it stays put.
-                Omnibox(browser: browser, over: !(browser.active?.isBlank ?? true),
-                        high: browser.prefs.newTabFieldHigh && (browser.active?.isBlank ?? true))
+                // The field over a page, raised by ⌘L or ⌘K, and on an empty
+                // tab only for whoever asked for the field in the middle of
+                // the window. An empty tab otherwise draws none here: its
+                // address is typed in the address line itself, which ⌘L
+                // already prefers while the line is in sight, so a second
+                // field standing in the window only doubled it.
+                if browser.active?.isBlank == false || browser.blankFieldOnWindow {
+                    // Higher up on an empty tab for whoever asked (Settings ›
+                    // A new tab's field higher up); over a page it stays put.
+                    Omnibox(browser: browser, over: !(browser.active?.isBlank ?? true),
+                            high: browser.prefs.newTabFieldHigh && (browser.active?.isBlank ?? true))
+                }
             }
             .padding(.leading, sideOnRight ? 0 : column)
             .padding(.trailing, sideOnRight ? column : 0)
