@@ -315,181 +315,11 @@ struct SideBar: View {
             DragStrip(reserved: 0, below: browser.makingSpace ? .greatestFiniteMagnitude : rowsEnd, onDoubleClick: { browser.newTabByHand() },
                       menu: browser.makingSpace ? nil : columnMenu)
 
-            // The band the lights sit in is this mode's title bar: the window
-            // is dragged by it and a double-click fills the screen with it,
-            // everywhere but over the three doors, which take their own
-            // clicks. The lights are the title bar's own and answer first.
-            // In full screen, with Settings asking, the buttons themselves
-            // are Search's, laid over the band (FullScreenLights, idea 1679).
-            if icons {
-                DragStrip(menu: columnMenu)
-                    .frame(height: lightsBand)
-                    .overlay { if browser.ownLights { FullScreenLights(vertical: true) } }
-            } else {
-                let topBand: CGFloat = prefs.zenTopBar ? 38 : Metrics.strip
-                let reservedHelm: CGFloat = prefs.zenTopBar ? SideBar.foldDoor(fold) : (SideBar.foldDoor(fold) + Metrics.helm(prefs))
-                HStack(spacing: 0) {
-                    DragStrip(menu: columnMenu)
-                        .frame(width: 10 + lights)
-                        .overlay { if browser.ownLights { FullScreenLights(vertical: false) } }
-                    // Back, forward and reload's, as tall as they are: above
-                    // and below them the band is still title bar.
-                    DragStrip(reserved: SideBar.foldDoor(fold) + rowHelm, band: 30, menu: columnMenu)
-                        .frame(width: SideBar.foldDoor(fold) + rowHelm)
-                    // The doors, when they are up here, at its far end.
-                    DragStrip(trailing: doorsTop ? upRoom + 10 : 0, menu: columnMenu)
-                }
-                .frame(height: topBand)
-            }
+            titleBand
 
-            VStack(alignment: .leading, spacing: 0) {
-                // The traffic lights' corner, with back, forward and reload
-                // sitting right of them — the same three doors as the top
-                // bar, moved beside the lights since there's no far end of a
-                // row to put them at in this mode.
-                if icons {
-                    // The lights stacked in their band (Lights, vertical),
-                    // the three doors one above the other under them.
-                    Color.clear.frame(height: lightsBand)
-                    if stripUp {
-                        foot
-                    } else if !strip, !prefs.toolbar, !prefs.zenTopBar {
-                        Helm(browser: browser, vertical: true)
-                            .frame(maxWidth: .infinity)
-                            .padding(.bottom, 8)
-                    }
-                } else {
-                    HStack(spacing: 0) {
-                        Color.clear.frame(width: lights)
-                        if fold {
-                            FoldDoor(browser: browser, right: prefs.sidePosition == .right)
-                                .padding(.trailing, SideBar.foldDoor(true) - 26)
-                                .transition(.opacity)
-                        }
-                        // Gone up to the row above the page, with the address,
-                        // or down to its own row under the lights: it fades
-                        // between the two as the rows move.
-                        if !prefs.toolbar, !prefs.zenTopBar, !helmBelow { Helm(browser: browser).transition(.opacity) }
-                        Spacer(minLength: 0)
-                    }
-                    .frame(height: Metrics.strip)
-                    // The fold door coming and going, and the room the lights
-                    // take widening by its door, on the column's own glide: it
-                    // went at once and the lights with it, a step under a
-                    // pointer that was still moving.
-                    .animation(Motion.glide, value: fold)
-                    // At the column's far end, fading out as the foot rises,
-                    // and back (settleDoors). Laid over the row, the width
-                    // let go at, not the one held: sized to the edge as it
-                    // moved, they were laid out again at every frame of it.
-                    .overlay(alignment: .trailing) {
-                        if prefs.doorsUp {
-                            SideFoot(browser: browser, prefs: prefs, fetches: browser.fetches, up: true, live: doorsTop, width: upRoom)
-                                .fixedSize()
-                                .opacity(doorsTop ? 1 : 0)
-                                .animation(doorsTop ? SideBar.doorsIn : SideBar.doorsOut, value: doorsTop)
-                                .allowsHitTesting(doorsTop)
-                                .accessibilityHidden(!doorsTop)
-                        }
-                    }
-                    // Too narrow for them beside the lights: back, forward
-                    // and reload in a row of their own under them, from the
-                    // rows' first edge, as a narrow toolbar wraps.
-                    if helmBelow {
-                        HStack(spacing: 0) {
-                            Helm(browser: browser)
-                            Spacer(minLength: 0)
-                        }
-                        .frame(height: SideBar.helmRow, alignment: .top)
-                        // In from under the lights, as the rows make room.
-                        .transition(.move(edge: .top).combined(with: .opacity))
-                    }
-                    // The page's address, when it is to be in sight here and
-                    // not above the page (Toolbar).
-                    if prefs.addressLine && !prefs.toolbar {
-                        let atAddress = prefs.extensionsAtAddressShown
-                        AddressLine(browser: browser, height: prefs.sideRow,
-                                    trailing: atAddress ? AnyView(ExtensionsAtAddress(browser: browser, width: width - 20,
-                                                                                     beside: true, shown: inColumn || onEdge || browser.folded)) : nil)
-                            .padding(.bottom, 6)
-                            // Its suggestions hang over the rows below.
-                            .zIndex(1)
-                        if atAddress {
-                            ExtensionsAtAddress(browser: browser, width: width - 20, beside: false)
-                                .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { extensionRows = $0 }
-                        }
-                    }
-                }
+            rowsStack
 
-                pagesOrLibrary
-
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 10)
-            // Back, forward and reload going down under the lights or back
-            // up beside them as the edge passes 176, and the rows moving down
-            // with them: on the column's own glide, so a drag across the
-            // threshold moves the buttons and the rows together, rather than
-            // stepping while the pointer is still moving.
-            .animation(Motion.glide, value: helmBelow)
-            // Clear of the foot, which sits over the sidebar's bottom edge,
-            // and of what plays in another tab, over the foot.
-            // The rows' end with the foot, as it rises and goes: this inset
-            // alone animated, not the rows under it, which only take it.
-            .animation(doorsFoot ? SideBar.footIn : SideBar.doorsOut) {
-                $0.modifier(EndInset(bottom: footHeight))
-            }
-            .padding(.bottom, CGFloat(browser.players.count) * (rowHeight + SideBar.playerGap)
-                     + (agentHere && !icons ? agentCard + SideBar.playerGap : 0)
-                     + (updateHere ? rowHeight + SideBar.playerGap : 0))
-
-            VStack(spacing: 0) {
-                Spacer()
-                // A coding agent allowed in this window: its card and Stop,
-                // in the column rather than over the page (AgentBanner).
-                if agentHere, !icons {
-                    AgentStatus(browser: browser, style: .row)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, SideBar.playerGap)
-                        .transition(.opacity)
-                }
-                // One row for each tab playing out of sight, the newest on top.
-                ForEach(browser.players, id: \.id) { tab in
-                    PlayerRow(browser: browser, prefs: prefs, tab: tab)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, SideBar.playerGap)
-                        .transition(.opacity)
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mediaRowsHeight = $0 }
-                // A newer Search waiting: "Update ready" and Restart, just
-                // above the doors (UpdateNotice).
-                if updateHere {
-                    UpdateNoticeRow(prefs: prefs)
-                        .padding(.horizontal, 10)
-                        .padding(.bottom, SideBar.playerGap)
-                        .transition(.opacity)
-                }
-                // Up from under the column's edge as the top goes, with the
-                // rows' end: moved, not resized, as the edge held resizes it
-                // every frame; by Rise, as a plain offset only jumped there.
-                // Going, its room shuts at once and it is gone with it.
-                // The strip's buttons are up under the lights instead.
-                if !stripUp {
-                    foot
-                        // As far as the rows' end moves (10 to footBox), so the
-                        // two go up together, the doors just under the edge.
-                        .modifier(Rise(y: doorsFoot ? 0 : SideBar.footBox - 10))
-                        .animation(SideBar.footIn, value: doorsFoot)
-                        .frame(height: icons ? nil : doorsFoot ? SideBar.footBox : 0, alignment: .top)
-                        // Room above for the space's name, which shows over
-                        // the rows for a moment after a switch (SpaceDot).
-                        .clipShape(FootClip(headroom: doorsFoot ? SideBar.nameRoom : 0))
-                        .transaction(value: doorsFoot) { $0.animation = nil }
-                        .allowsHitTesting(doorsFoot)
-                        .accessibilityHidden(!doorsFoot)
-                }
-            }
+            playersStack
         }
         // The doors gone up beside the lights: the button for every space
         // side by side stays at the column's lower first corner on its own.
@@ -581,6 +411,195 @@ struct SideBar: View {
         .overlay(alignment: innerEdge) { if !icons || strip { edge } }
         .onDrop(of: [.url, .text], isTargeted: $landing) { providers in
             browser.take(providers)
+        }
+    }
+
+    /// The band the lights sit in, this mode’s title bar. Split out
+    /// of the column for the type-checker (see columnCore).
+    @ViewBuilder
+    private var titleBand: some View {
+        // The band the lights sit in is this mode's title bar: the window
+        // is dragged by it and a double-click fills the screen with it,
+        // everywhere but over the three doors, which take their own
+        // clicks. The lights are the title bar's own and answer first.
+        // In full screen, with Settings asking, the buttons themselves
+        // are Search's, laid over the band (FullScreenLights, idea 1679).
+        if icons {
+            DragStrip(menu: columnMenu)
+                .frame(height: lightsBand)
+                .overlay { if browser.ownLights { FullScreenLights(vertical: true) } }
+        } else {
+            let topBand: CGFloat = prefs.zenTopBar ? 38 : Metrics.strip
+            let reservedHelm: CGFloat = prefs.zenTopBar ? SideBar.foldDoor(fold) : (SideBar.foldDoor(fold) + Metrics.helm(prefs))
+            HStack(spacing: 0) {
+                DragStrip(menu: columnMenu)
+                    .frame(width: 10 + lights)
+                    .overlay { if browser.ownLights { FullScreenLights(vertical: false) } }
+                // Back, forward and reload's, as tall as they are: above
+                // and below them the band is still title bar.
+                DragStrip(reserved: SideBar.foldDoor(fold) + rowHelm, band: 30, menu: columnMenu)
+                    .frame(width: SideBar.foldDoor(fold) + rowHelm)
+                // The doors, when they are up here, at its far end.
+                DragStrip(trailing: doorsTop ? upRoom + 10 : 0, menu: columnMenu)
+            }
+            .frame(height: topBand)
+        }
+    }
+
+    /// The rows: doors, address line, and the pages or Library.
+    /// Split out of the column for the type-checker (see columnCore).
+    private var rowsStack: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The traffic lights' corner, with back, forward and reload
+            // sitting right of them — the same three doors as the top
+            // bar, moved beside the lights since there's no far end of a
+            // row to put them at in this mode.
+            if icons {
+                // The lights stacked in their band (Lights, vertical),
+                // the three doors one above the other under them.
+                Color.clear.frame(height: lightsBand)
+                if stripUp {
+                    foot
+                } else if !strip, !prefs.toolbar, !prefs.zenTopBar {
+                    Helm(browser: browser, vertical: true)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 8)
+                }
+            } else {
+                HStack(spacing: 0) {
+                    Color.clear.frame(width: lights)
+                    if fold {
+                        FoldDoor(browser: browser, right: prefs.sidePosition == .right)
+                            .padding(.trailing, SideBar.foldDoor(true) - 26)
+                            .transition(.opacity)
+                    }
+                    // Gone up to the row above the page, with the address,
+                    // or down to its own row under the lights: it fades
+                    // between the two as the rows move.
+                    if !prefs.toolbar, !prefs.zenTopBar, !helmBelow { Helm(browser: browser).transition(.opacity) }
+                    Spacer(minLength: 0)
+                }
+                .frame(height: Metrics.strip)
+                // The fold door coming and going, and the room the lights
+                // take widening by its door, on the column's own glide: it
+                // went at once and the lights with it, a step under a
+                // pointer that was still moving.
+                .animation(Motion.glide, value: fold)
+                // At the column's far end, fading out as the foot rises,
+                // and back (settleDoors). Laid over the row, the width
+                // let go at, not the one held: sized to the edge as it
+                // moved, they were laid out again at every frame of it.
+                .overlay(alignment: .trailing) {
+                    if prefs.doorsUp {
+                        SideFoot(browser: browser, prefs: prefs, fetches: browser.fetches, up: true, live: doorsTop, width: upRoom)
+                            .fixedSize()
+                            .opacity(doorsTop ? 1 : 0)
+                            .animation(doorsTop ? SideBar.doorsIn : SideBar.doorsOut, value: doorsTop)
+                            .allowsHitTesting(doorsTop)
+                            .accessibilityHidden(!doorsTop)
+                    }
+                }
+                // Too narrow for them beside the lights: back, forward
+                // and reload in a row of their own under them, from the
+                // rows' first edge, as a narrow toolbar wraps.
+                if helmBelow {
+                    HStack(spacing: 0) {
+                        Helm(browser: browser)
+                        Spacer(minLength: 0)
+                    }
+                    .frame(height: SideBar.helmRow, alignment: .top)
+                    // In from under the lights, as the rows make room.
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                }
+                // The page's address, when it is to be in sight here and
+                // not above the page (Toolbar).
+                if prefs.addressLine && !prefs.toolbar {
+                    let atAddress = prefs.extensionsAtAddressShown
+                    AddressLine(browser: browser, height: prefs.sideRow,
+                                trailing: atAddress ? AnyView(ExtensionsAtAddress(browser: browser, width: width - 20,
+                                                                                 beside: true, shown: inColumn || onEdge || browser.folded)) : nil)
+                        .padding(.bottom, 6)
+                        // Its suggestions hang over the rows below.
+                        .zIndex(1)
+                    if atAddress {
+                        ExtensionsAtAddress(browser: browser, width: width - 20, beside: false)
+                            .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { extensionRows = $0 }
+                    }
+                }
+            }
+
+            pagesOrLibrary
+
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10)
+        // Back, forward and reload going down under the lights or back
+        // up beside them as the edge passes 176, and the rows moving down
+        // with them: on the column's own glide, so a drag across the
+        // threshold moves the buttons and the rows together, rather than
+        // stepping while the pointer is still moving.
+        .animation(Motion.glide, value: helmBelow)
+        // Clear of the foot, which sits over the sidebar's bottom edge,
+        // and of what plays in another tab, over the foot.
+        // The rows' end with the foot, as it rises and goes: this inset
+        // alone animated, not the rows under it, which only take it.
+        .animation(doorsFoot ? SideBar.footIn : SideBar.doorsOut) {
+            $0.modifier(EndInset(bottom: footHeight))
+        }
+        .padding(.bottom, CGFloat(browser.players.count) * (rowHeight + SideBar.playerGap)
+                 + (agentHere && !icons ? agentCard + SideBar.playerGap : 0)
+                 + (updateHere ? rowHeight + SideBar.playerGap : 0))
+    }
+
+    /// The agent card, the playing tabs’ rows, and the foot. Split
+    /// out of the column for the type-checker (see columnCore).
+    private var playersStack: some View {
+        VStack(spacing: 0) {
+            Spacer()
+            // A coding agent allowed in this window: its card and Stop,
+            // in the column rather than over the page (AgentBanner).
+            if agentHere, !icons {
+                AgentStatus(browser: browser, style: .row)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, SideBar.playerGap)
+                    .transition(.opacity)
+            }
+            // One row for each tab playing out of sight, the newest on top.
+            ForEach(browser.players, id: \.id) { tab in
+                PlayerRow(browser: browser, prefs: prefs, tab: tab)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, SideBar.playerGap)
+                    .transition(.opacity)
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { mediaRowsHeight = $0 }
+            // A newer Search waiting: "Update ready" and Restart, just
+            // above the doors (UpdateNotice).
+            if updateHere {
+                UpdateNoticeRow(prefs: prefs)
+                    .padding(.horizontal, 10)
+                    .padding(.bottom, SideBar.playerGap)
+                    .transition(.opacity)
+            }
+            // Up from under the column's edge as the top goes, with the
+            // rows' end: moved, not resized, as the edge held resizes it
+            // every frame; by Rise, as a plain offset only jumped there.
+            // Going, its room shuts at once and it is gone with it.
+            // The strip's buttons are up under the lights instead.
+            if !stripUp {
+                foot
+                    // As far as the rows' end moves (10 to footBox), so the
+                    // two go up together, the doors just under the edge.
+                    .modifier(Rise(y: doorsFoot ? 0 : SideBar.footBox - 10))
+                    .animation(SideBar.footIn, value: doorsFoot)
+                    .frame(height: icons ? nil : doorsFoot ? SideBar.footBox : 0, alignment: .top)
+                    // Room above for the space's name, which shows over
+                    // the rows for a moment after a switch (SpaceDot).
+                    .clipShape(FootClip(headroom: doorsFoot ? SideBar.nameRoom : 0))
+                    .transaction(value: doorsFoot) { $0.animation = nil }
+                    .allowsHitTesting(doorsFoot)
+                    .accessibilityHidden(!doorsFoot)
+            }
         }
     }
 
