@@ -1445,6 +1445,7 @@ final class Preferences: ObservableObject {
     /// Unwraps tracking/redirect links (t.co, l.instagram.com, google.com/url, etc.) before loading.
     @Published var redirectBypass: Bool {
         didSet { store.set(redirectBypass, forKey: "privacy.redirectBypass") }
+    }
     /// A small capsule over the page of a split under the pointer, with
     /// what the divider's menu and the Tabs menu already do to it: move it
     /// left or right, take it out of the split, close it (SplitControls.swift).

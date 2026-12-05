@@ -1485,7 +1485,7 @@ enum SpaceMenu {
         }
         menu.addItem(.separator())
         let here = browser.space
-        let rename = item("Rename “\(here.name)”…") {
+        menu.addItem(item("Rename “\(here.name)”…") {
             Ask.name("Rename Space", placeholder: here.name, initial: here.name, confirm: "Rename") { browser.renameSpace(here.id, to: $0) }
         })
         let icon = NSMenuItem(title: "Icon", action: nil, keyEquivalent: "")
