@@ -2282,7 +2282,7 @@ private struct SideFoot: View {
                 if !prefs.hidesBookmarksDoor { BookmarkDoor(browser: browser, arrowEdge: .bottom) }
                 LibraryDoor(browser: browser)
                 SpaceButtons(browser: browser)
-                if !prefs.toolbar { ExtensionSlot(browser: browser, edge: .bottom, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: !prefs.hidesExtensionsDoor, live: live) }
+                if !prefs.toolbar, !prefs.zenTopBar { ExtensionSlot(browser: browser, edge: .bottom, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: !prefs.hidesExtensionsDoor, live: live) }
             }
         } else {
             HStack(spacing: 2) {
@@ -2292,7 +2292,7 @@ private struct SideFoot: View {
                 HStack(spacing: 2) {
                 if prefs.showsProfileDoor { ProfileBadge(browser: browser) }
                 if browser.showsSpaces && !buttonsShown { SpaceDot(browser: browser) }
-                if !prefs.toolbar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: !prefs.hidesExtensionsDoor, live: live) }
+                if !prefs.toolbar, !prefs.zenTopBar { ExtensionSlot(browser: browser, edge: prefs.sidePosition == .right ? .leading : .trailing, room: prefs.extensionsAtAddressShown ? 0 : room, puzzle: !prefs.hidesExtensionsDoor, live: live) }
                 if !prefs.hidesBookmarksDoor { BookmarkDoor(browser: browser, arrowEdge: prefs.sidePosition == .right ? .leading : .trailing) }
                 LibraryDoor(browser: browser)
                 if buttonsShown { SpaceButtons(browser: browser, squeezes: true) }
