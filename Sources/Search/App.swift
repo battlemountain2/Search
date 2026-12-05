@@ -958,7 +958,11 @@ struct ContentView: View {
     /// the page or the bookmarks bar is there: beside the card they take the
     /// gap's place, inside it (`rowsInCard`) they come after it.
     private var chrome: CGSize {
-        let top = toolbarHeight + (barShown ? BookmarksBar.height : 0)
+        // Dynamic Mode is drawn over the page, so its row is reserved
+        // here too, from the same position it is drawn at: from
+        // `navigationTop`, its own height tall (the fork's bar).
+        let zen = showZenTopBar ? navigationTop + ZenTopBar.height : 0
+        let top = zen + toolbarHeight + (barShown ? BookmarksBar.height : 0)
         if cards {
             // Folded away, edge to edge (see `edgeToEdge`).
             let gap = edgeToEdge ? 0 : Metrics.cardGap
@@ -1080,8 +1084,12 @@ struct ContentView: View {
     /// The address above the page, and the bookmarks bar under it, inside
     /// the page's card rather than on the window's ground above it (see
     /// Toolbar). Two pages side by side are each a card under the one row.
+    /// Dynamic Mode is in the card the same way when it is joined to the
+    /// page (the fork's clause): its capsule renders inside the card's
+    /// head rather than on the window's ground above it.
     private var rowsInCard: Bool {
-        toolbarShown && cards && !edgeToEdge && !browser.homeBehindChrome
+        (toolbarShown && cards && !edgeToEdge && !browser.homeBehindChrome)
+            || (cards && !edgeToEdge && showZenTopBar && browser.prefs.toolbarPlacement == .integrated)
     }
 
     /// Beside a card, the window's ground; folded away (⌘S), the page is the
