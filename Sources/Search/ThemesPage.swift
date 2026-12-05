@@ -256,7 +256,7 @@ struct ThemesPage: View {
                         if prefs.homeTheme == .custom { prefs.homeTheme = .off }
                     }
                 }
-                Text("A copy is kept inside Search.")
+                Text("A copy is kept inside Scout.")
                     .font(.system(size: 11)).foregroundStyle(Palette.muted)
             }
         }

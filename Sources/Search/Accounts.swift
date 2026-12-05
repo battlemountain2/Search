@@ -166,8 +166,8 @@ struct AccountList: View {
     }
 
     private var footer: String {
-        if !asked.cards.isEmpty { return "Saved in Search · Touch ID to fill" }
-        if contactsOnly { return asked.contacts.allSatisfy { $0.id.hasPrefix("saved-") } ? "Saved in Search" : "From your card in Contacts" }
+        if !asked.cards.isEmpty { return "Saved in Scout · Touch ID to fill" }
+        if contactsOnly { return asked.contacts.allSatisfy { $0.id.hasPrefix("saved-") } ? "Saved in Scout" : "From your card in Contacts" }
         if asked.logins.isEmpty && asked.apple.isEmpty && asked.codes.isEmpty && !asked.appleConnect { return "Passkeys on this Mac" }
         if asked.logins.isEmpty { return "From Apple Passwords" }
         return asked.apple.isEmpty ? "From your keychain" : "From your keychain and Apple Passwords"

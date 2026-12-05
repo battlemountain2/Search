@@ -497,7 +497,7 @@ struct SettingsPanel: View {
         if let release = news ?? WhatsNew.latest {
             let items = WhatsNew.items(release)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Search \(release.version)")
+                Text("Scout \(release.version)")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                 Text((release.changes == nil ? "" : WhatsNew.summary(release) + ". ")
@@ -760,7 +760,7 @@ struct SettingsPanel: View {
     private func detail(of item: SettingsItem) -> String {
         switch item.id {
         case "general.default":
-            return isDefault ? "Search is the default browser on this Mac" : item.detail
+            return isDefault ? "Scout is the default browser on this Mac" : item.detail
         case "mail.default":
             if mailDefault { return "Email links from other apps open here" }
             return mailHandler.map { "Email links from other apps go to \($0) now" } ?? item.detail
@@ -919,7 +919,7 @@ struct SettingsPanel: View {
         case "icloud.erase":
             Pill("Delete…") {
                 let alert = NSAlert()
-                alert.messageText = "Delete Search's data from iCloud?"
+                alert.messageText = "Delete Scout's data from iCloud?"
                 alert.informativeText = "Open tabs, pins, spaces, bookmarks and settings leave iCloud for every device. What is on each device stays. Sync with iCloud turns off here and on your other devices."
                 alert.addButton(withTitle: "Delete")
                 alert.addButton(withTitle: "Cancel")
@@ -1270,7 +1270,7 @@ struct SettingsPanel: View {
                 guard on else { prefs.fillsContacts = false; return }
                 Task { @MainActor in
                     guard await MeCard.shared.ask() else {
-                        browser.announce("Search may not read Contacts: System Settings › Privacy & Security › Contacts")
+                        browser.announce("Scout may not read Contacts: System Settings › Privacy & Security › Contacts")
                         return
                     }
                     guard await MeCard.shared.reload() else {
@@ -1286,7 +1286,7 @@ struct SettingsPanel: View {
             Switch(on: Binding(get: { prefs.fillsCards }, set: { on in
                 guard on else { prefs.fillsCards = false; return }
                 guard CardKeeper.usable else {
-                    browser.announce("This copy of Search can't keep cards in the keychain")
+                    browser.announce("This copy of Scout can't keep cards in the keychain")
                     return
                 }
                 prefs.fillsCards = true
@@ -1388,7 +1388,7 @@ struct SettingsPanel: View {
         case "shield":
             if let trouble = shield.trouble {
                 Rule()
-                Line(trouble, "Nothing is being blocked until this clears. Try again, or restart Search") {
+                Line(trouble, "Nothing is being blocked until this clears. Try again, or restart Scout") {
                     Pill("Try again") { shield.compile() }
                 }
                 .under()
@@ -1407,7 +1407,7 @@ struct SettingsPanel: View {
             // asks (Passkeys.wait), so the question is put from here.
             if !searched, prefs.passkeysPossible, prefs.passkeys, passkeyAccess == .notDetermined {
                 Rule()
-                SettingRow(icon: "lock.open", title: "Let Search use this Mac's passkeys",
+                SettingRow(icon: "lock.open", title: "Let Scout use this Mac's passkeys",
                            detail: "macOS asks once. Until then, sign-in fields offer no passkeys") {
                     Pill("Allow…") {
                         Passkeys.ask {
@@ -1432,7 +1432,7 @@ struct SettingsPanel: View {
         case "bench":
             if prefs.bench, !Store.testing {
                 Rule()
-                Line("Bench token", "Copy it after opening the bench or restarting Search") {
+                Line("Bench token", "Copy it after opening the bench or restarting Scout") {
                     Pill("Copy Token") { browser.copyBenchToken() }
                 }
                 .under()
@@ -1633,7 +1633,7 @@ struct SettingsPanel: View {
     /// Says so when a password manager extension has taken the saving over.
     private var savingDetail: String {
         if #available(macOS 15.4, *), let name = Extensions.shared.passwordSavingTakenBy {
-            return "\(name) does the saving; it asked Search not to offer"
+            return "\(name) does the saving; it asked Scout not to offer"
         }
         return "Asked once per site, never again for a site you refuse"
     }
@@ -1652,7 +1652,7 @@ struct SettingsPanel: View {
                 .aspectRatio(Logomark.canvas.width / Logomark.canvas.height, contentMode: .fit)
                 .frame(height: 34)
             VStack(alignment: .leading, spacing: 3) {
-                Text("Search")
+                Text("Scout")
                     .font(.system(size: 15, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                 Text("by Office Commun · version \(Updater.version)")
@@ -1667,9 +1667,9 @@ struct SettingsPanel: View {
     private var versionTitle: String {
         switch updater.stage {
         case .none: return "Updates"
-        case .fetching(let next): return "Search \(next.version) is downloading…"
-        case .ready(let next): return "Search \(next.version) is ready"
-        case .offered(let next), .waiting(let next): return "Search \(next.version) is out"
+        case .fetching(let next): return "Scout \(next.version) is downloading…"
+        case .ready(let next): return "Scout \(next.version) is ready"
+        case .offered(let next), .waiting(let next): return "Scout \(next.version) is out"
         }
     }
 
@@ -1681,7 +1681,7 @@ struct SettingsPanel: View {
         case .fetching(let next):
             return next.notes ?? "Quietly, in the background. Nothing you have set is touched"
         case .ready(let next):
-            return next.notes ?? "It's there the next time you open Search"
+            return next.notes ?? "It's there the next time you open Scout"
         case .offered(let next):
             return next.notes ?? "Open the disk image, the same as the first time"
         case .waiting(let next):
@@ -1737,7 +1737,7 @@ private struct ShieldTroubleBanner: View {
     var body: some View {
         if let trouble = shield.trouble {
             Rule()
-            Line(trouble, "Nothing is being blocked until this clears. Try again, or restart Search") {
+            Line(trouble, "Nothing is being blocked until this clears. Try again, or restart Scout") {
                 Pill("Try again") { shield.compile() }
             }
             .under()

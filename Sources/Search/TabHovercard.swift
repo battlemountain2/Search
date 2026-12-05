@@ -230,7 +230,7 @@ struct TabHovercard: View {
                 EqualizerView(isPlaying: true, tint: Palette.safe)
             }
             if forPlayer && hasVideo {
-                let title = browser.prefs.floatStyle == .search ? "Open Search’s Video Window" : "Picture in Picture"
+                let title = browser.prefs.floatStyle == .search ? "Open Scout’s Video Window" : "Picture in Picture"
                 MediaControlButton(title, action: {
                     browser.floatPlayerVideo(for: tab)
                     onDismiss()

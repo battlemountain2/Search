@@ -50,7 +50,7 @@ final class Links: NSObject, NSApplicationDelegate {
         askingToQuit = true
         defer { askingToQuit = false }
         let alert = NSAlert()
-        alert.messageText = "Quit Search?"
+        alert.messageText = "Quit Scout?"
         if activeDownloads == 1 {
             alert.informativeText = "A download is still in progress. Quitting now will stop it."
         } else if activeDownloads > 1 {
@@ -684,8 +684,8 @@ final class Links: NSObject, NSApplicationDelegate {
         text.scheme = "mailto"
         text.path = "hello@searchbrowser.app"
         text.queryItems = [
-            URLQueryItem(name: "subject", value: "Search feedback — \(Updater.version) (\(Updater.build))"),
-            URLQueryItem(name: "body", value: "\n\n—\nSearch \(Updater.version), build \(Updater.build), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"),
+            URLQueryItem(name: "subject", value: "Scout feedback — \(Updater.version) (\(Updater.build))"),
+            URLQueryItem(name: "body", value: "\n\n—\nScout \(Updater.version), build \(Updater.build), macOS \(ProcessInfo.processInfo.operatingSystemVersionString)"),
         ]
         guard let url = text.url else { return }
         // With a webmail chosen, its compose page, in a tab of the window in

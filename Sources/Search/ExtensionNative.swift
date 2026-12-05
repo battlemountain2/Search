@@ -381,7 +381,7 @@ final class HostPipe: @unchecked Sendable {
 
     func start() throws {
         guard input.made, output.made else {
-            throw ExtensionNative.Refused(why: "Native host could not start: Search has no file descriptors left.")
+            throw ExtensionNative.Refused(why: "Native host could not start: Scout has no file descriptors left.")
         }
         // Read with a source of our own rather than a FileHandle's
         // readabilityHandler: cancelling it closes our end once no read is

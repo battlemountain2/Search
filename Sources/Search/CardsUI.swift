@@ -35,8 +35,8 @@ struct CardSaveOffer: View {
 
     private var question: some View {
         Text(CardKeeper.macHasPassword
-             ? "Save \(offer.title) · \(offer.secret.expiry.short) in Search? The security code is never kept."
-             : "\(CardKeeper.needsPassword), then Search can keep \(offer.title).")
+             ? "Save \(offer.title) · \(offer.secret.expiry.short) in Scout? The security code is never kept."
+             : "\(CardKeeper.needsPassword), then Scout can keep \(offer.title).")
             .font(.system(size: 12.5))
             .foregroundStyle(Palette.ink)
             .fixedSize(horizontal: false, vertical: true)
@@ -89,7 +89,7 @@ struct SavedCardsSettings: View {
             Rule()
             SettingRow(icon: "plus.circle", title: "Add a card or an address",
                        detail: "Kept in this Mac's keychain only. A card's security code is never kept",
-                       more: "A card's number, name and expiry stay in this Mac's keychain, never synced. Filling one asks for Touch ID or your Mac's password (a yes holds a minute for that site), and only the card's own boxes get it: the page, a frame of the same site, or a known payment service's frame such as Stripe's. Never in private tabs, never by an agent or a script. After a payment, Search offers to save the card you typed; it never saves one by itself.") {
+                       more: "A card's number, name and expiry stay in this Mac's keychain, never synced. Filling one asks for Touch ID or your Mac's password (a yes holds a minute for that site), and only the card's own boxes get it: the page, a frame of the same site, or a known payment service's frame such as Stripe's. Never in private tabs, never by an agent or a script. After a payment, Scout offers to save the card you typed; it never saves one by itself.") {
                 HStack(spacing: 8) {
                     Pill("Add Card…") { addCard() }
                     Pill("Add Address…") { addAddress() }

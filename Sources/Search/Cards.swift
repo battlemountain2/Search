@@ -265,7 +265,7 @@ struct SavedAddress: Identifiable, Equatable, Hashable, Codable, Sendable {
             guard let title = shown, !title.isEmpty else { return nil }
             let rest = [address.name, address.oneLine].filter { !$0.isEmpty && $0 != title }
             return MeCard.Offer(id: "saved-" + address.id, title: title,
-                                detail: (rest + ["Saved in Search"]).joined(separator: " · "), fields: fields)
+                                detail: (rest + ["Saved in Scout"]).joined(separator: " · "), fields: fields)
         }
         .prefix(4).map { $0 }
     }

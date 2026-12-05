@@ -110,8 +110,8 @@ struct UpdateNoticeRow: View {
                 Button("Hide") { prefs.updateHiddenBuild = shown.build }
             }
             .help(shown.kind == .ready
-                  ? "A new version of Search is ready. Restart to use it, or it starts the next time you open Search."
-                  : "A new version of Search is out. Install fetches it; it starts at the next launch.")
+                  ? "A new version of Scout is ready. Restart to use it, or it starts the next time you open Scout."
+                  : "A new version of Scout is out. Install fetches it; it starts at the next launch.")
             .animation(Motion.quick, value: hovering)
         }
     }
@@ -161,8 +161,8 @@ struct UpdateNoticePill: View {
                 Button("Hide") { prefs.updateHiddenBuild = shown.build }
             }
             .help(shown.kind == .ready
-                  ? "A new version of Search is ready. Click to restart and use it."
-                  : "A new version of Search is out. Click to install it.")
+                  ? "A new version of Scout is ready. Click to restart and use it."
+                  : "A new version of Scout is out. Click to install it.")
             .animation(Motion.quick, value: hovering)
         }
     }

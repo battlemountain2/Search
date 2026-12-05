@@ -325,7 +325,7 @@ final class ApplePasswords: ObservableObject {
                Date().timeIntervalSince(began) < goneAtOnce, entitled {
                 Self.log.notice("The helper was stopped as it started: its launch constraint doesn't admit Search on this macOS")
                 refused = true
-                fail(Unavailable(errorDescription: "Apple's Passwords helper isn't available to Search on this version of macOS"), stop: true)
+                fail(Unavailable(errorDescription: "Apple's Passwords helper isn't available to Scout on this version of macOS"), stop: true)
                 return
             }
             fail(error, stop: true)
@@ -745,10 +745,10 @@ final class ApplePasswords: ObservableObject {
         switch error {
         case let error as Unavailable: return error.errorDescription ?? "Apple Passwords isn't available"
         case ApplePasswordsError.timedOut: return "Apple's Passwords helper didn't answer"
-        case ApplePasswordsError.gone: return "Apple's Passwords helper wouldn't run for this copy of Search"
+        case ApplePasswordsError.gone: return "Apple's Passwords helper wouldn't run for this copy of Scout"
         case ApplePasswordsError.notTheHelper: return "The pairing couldn't be checked. Connect again."
         case ApplePasswordsError.badHello, ApplePasswordsError.malformed:
-            return "Apple's Passwords helper answered in a way Search doesn't know"
+            return "Apple's Passwords helper answered in a way Scout doesn't know"
         default: return "Apple Passwords isn't available on this Mac"
         }
     }

@@ -772,7 +772,7 @@ final class ICloudSync: ObservableObject {
         switch account {
         case .signedIn, .unknown: return nil
         case .signedOut: return "Sign in to iCloud in System Settings"
-        case .offForSearch: return "Turn on iCloud for Search in System Settings › Apple Account › iCloud"
+        case .offForSearch: return "Turn on iCloud for Scout in System Settings › Apple Account › iCloud"
         case .restricted: return "iCloud is restricted on this Mac"
         case .needsAttention: return "Your Apple Account needs attention in System Settings"
         case .unreachable: return "Couldn't reach iCloud. Trying again."
@@ -1501,7 +1501,7 @@ final class ICloudSync: ObservableObject {
         problem = nil
     }
 
-    static let deletedElsewhere = "Off: Search's data was deleted from iCloud, on another device. Turn on to start again"
+    static let deletedElsewhere = "Off: Scout's data was deleted from iCloud, on another device. Turn on to start again"
 
     /// Why it is off, when it turned itself off.
     var offReason: String? { on ? nil : defaults.string(forKey: ICloudSync.offKey) }
@@ -1568,7 +1568,7 @@ final class ICloudSync: ObservableObject {
     func summary(otherwise: String) -> String {
         guard available else {
             // A signed build in a test run is a build that could: it says so.
-            return Store.testing && ICloudSync.entitled ? "Off in a test run" : "Needs a build of Search signed for iCloud"
+            return Store.testing && ICloudSync.entitled ? "Off in a test run" : "Needs a build of Scout signed for iCloud"
         }
         guard on else { return offReason ?? otherwise }
         switch account {

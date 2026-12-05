@@ -110,11 +110,11 @@ enum WhatsNew {
         Toggle(title: "Tab highlights each item on a page", detail: "Tab goes to every link too, not only to fields and buttons, as in Safari.",
                since: "1.0.25", get: { $0.tabHighlightsLinks }, set: { $0.tabHighlightsLinks = $1 }),
 
-        Toggle(title: "Cards and addresses saved in Search", detail: "Under a checkout's boxes after Touch ID. The security code is never kept.",
+        Toggle(title: "Cards and addresses saved in Scout", detail: "Under a checkout's boxes after Touch ID. The security code is never kept.",
                since: "1.0.25", get: { $0.fillsCards }, set: { prefs, on in if !on || CardKeeper.usable { prefs.fillsCards = on } },
                settingsID: "cards.fill"),
 
-        Toggle(title: "Keep media keys on a paused tab", detail: "The play key and AirPods stay with the tab you paused, with Search in the background.",
+        Toggle(title: "Keep media keys on a paused tab", detail: "The play key and AirPods stay with the tab you paused, with Scout in the background.",
                since: "1.0.25", get: { $0.keepsMediaKeys }, set: { $0.keepsMediaKeys = $1 }, settingsID: "media.keepKeys"),
 
         Toggle(title: "Sleep pages that save by themselves", detail: "Google Docs, Sheets and Slides sleep like other tabs, even with something typed in them.",
@@ -124,7 +124,7 @@ enum WhatsNew {
                since: "1.0.25", get: { $0.iconCrossInMiddle }, set: { $0.iconCrossInMiddle = $1 },
                shown: { $0.sidebar && $0.sideIcons }, settingsID: "sidebar.icons.crossMiddle"),
 
-        Toggle(title: "The address field from any app, in Search too", detail: "Your key brings the same floating field up with Search in front.",
+        Toggle(title: "The address field from any app, in Scout too", detail: "Your key brings the same floating field up with Scout in front.",
                since: "1.0.25", get: { $0.launcherInSearch }, set: { $0.launcherInSearch = $1 },
                shown: { $0.launcher && $0.launcherKey != nil }, settingsID: "launcher.inSearch"),
 
@@ -265,7 +265,7 @@ enum WhatsNew {
 
         Toggle(title: "Suggestions from your search engine", detail: "Searches suggested as you type. What you type is sent to your engine; never from a private tab.",
                since: "1.0.6", get: { $0.engineSuggests }, set: { $0.engineSuggests = $1 }),
-        Toggle(title: "Darken light pages", detail: "While Search is dark, pages with no dark look of their own are darkened.",
+        Toggle(title: "Darken light pages", detail: "While Scout is dark, pages with no dark look of their own are darkened.",
                since: "1.0.6", get: { $0.darkensPages }, set: { $0.darkensPages = $1 }),
         Toggle(title: "Roomier tabs", detail: "Taller rows, larger titles and bigger pinned squares in the sidebar.",
                since: "1.0.6", get: { $0.roomyTabs }, set: { $0.roomyTabs = $1 }),
@@ -327,7 +327,7 @@ enum WhatsNew {
                     Highlight(symbol: "music.note", title: "Music plays on",
                               text: "A song in a tab behind another goes on to the next, and a paused one keeps its place."),
                     Highlight(symbol: "video", title: "Calls keep going",
-                              text: "Google Meet no longer freezes when another app covers Search."),
+                              text: "Google Meet no longer freezes when another app covers Scout."),
                     Highlight(symbol: "xmark.octagon", title: "No crash on ⌘W",
                               text: "Closing tabs that are still loading is safe again."),
                 ]),
@@ -343,7 +343,7 @@ enum WhatsNew {
                     Highlight(symbol: "slider.horizontal.3", title: "Settings, half as long",
                               text: "Most switches are built in now, and the rare ones wait under Advanced at the foot of each page."),
                     Highlight(symbol: "person.crop.circle.badge.checkmark", title: "Signed in stays signed in",
-                              text: "Sites like your bank no longer log you out every time you relaunch Search."),
+                              text: "Sites like your bank no longer log you out every time you relaunch Scout."),
                     Highlight(symbol: "network", title: "Home network names just work",
                               text: "Addresses like umbrel.local, .lan or .home open straight away."),
                     Highlight(symbol: "eye.slash", title: "A cleaner private window",
@@ -363,7 +363,7 @@ enum WhatsNew {
                     "Right-click an address field for Paste and Go.",
                     "A speaker on a pinned square whose page plays sound; a click mutes it.",
                     "Hide Elements: hold ⌥ to hide every element like the one you point at.",
-                    "Hundreds of tabs stay light, and Search rests in about 42 MB.",
+                    "Hundreds of tabs stay light, and Scout rests in about 42 MB.",
                 ]),
         Release(version: "1.0.21"),
         Release(version: "1.0.20"),
@@ -586,7 +586,7 @@ enum WhatsNew {
             ],
             better: [
                 "400 tabs stay light and fast: closing a tab, opening one, picking a pin and switching spaces take a fraction of the time, and the column scrolls without a stall.",
-                "At rest Search runs as one process in about 42 MB, where 1.0.21 took 66 MB in 3, and many tabs take less memory.",
+                "At rest Scout runs as one process in about 42 MB, where 1.0.21 took 66 MB in 3, and many tabs take less memory.",
                 "Tabs and pins show the site's icon by default instead of a letter.",
                 "Tabs you aren't looking at load a few at a time, so reloading many no longer stalls the window.",
                 "Following a link or sending a form costs the window less with many tabs.",
@@ -596,7 +596,7 @@ enum WhatsNew {
                 "Darken pages turning pages near black with their borders gone; pages are darkened in their own colours again.",
                 "A site that couldn't be found for a moment, as the Wi-Fi changes or a VPN comes up: it is tried again and loads by itself.",
                 "ClickUp Brain not starting, and pages reloading in a loop with the Fabric clipper.",
-                "A Downloads folder macOS keeps Search out of failing every download; Search now asks where to save, once.",
+                "A Downloads folder macOS keeps Scout out of failing every download; Scout now asks where to save, once.",
                 "A click on the tab you're on closing it with Icons only.",
                 "OneDrive's and SharePoint's Open in desktop app not opening Word or Excel.",
                 "A page handed off from your iPhone closing the window's tabs.",
@@ -604,7 +604,7 @@ enum WhatsNew {
                 "Sign in with Apple closing its own tab on sites that come back by redirects.",
                 "The hidden sidebar coming out halfway through a drag along the left edge.",
                 "What's playing showing only the newest of several tabs playing out of sight.",
-                "Deleting a profile whose spaces were never opened crashing Search.",
+                "Deleting a profile whose spaces were never opened crashing Scout.",
             ]
         ),
         Notes(
@@ -632,7 +632,7 @@ enum WhatsNew {
                 "Saved passwords and passkeys not showing in a site's sized pop-up window, as Gmail's Add another account opens.",
                 "Saved passwords not offered in sign-ins that mark every box as new, as some crew portals do.",
                 "A page closing itself in a small window leaving the window open.",
-                "An extension update waiting for your OK being dropped while Search was in the background; it now shows in Settings › Extensions.",
+                "An extension update waiting for your OK being dropped while Scout was in the background; it now shows in Settings › Extensions.",
                 "A pinned tab's Site Information… doing nothing on the pin you were on, one put down with ⌘W, pins brought back at launch, and in the column of icons.",
                 "Arc's spaces brought over staying empty until Spaces was turned off and on.",
                 "With profiles in one window, a space's name popping up on nearly every profile switch.",
@@ -653,7 +653,7 @@ enum WhatsNew {
                 "Clicking the tab you're on can keep its name while the address bar is shown, in Settings › Tabs.",
                 "A pinned row taken away from its page goes back with a click on its icon, as in Arc.",
                 "Several picked tabs move together into a pin folder or a group, and ⌘Z puts them back in one step.",
-                "A coding agent using Search shows as a card at the foot of the sidebar with Stop, like \"Update ready\".",
+                "A coding agent using Scout shows as a card at the foot of the sidebar with Stop, like \"Update ready\".",
                 "Scroll bars that fade once scrolling stops, even with a mouse, in Settings › Appearance › Window.",
                 "Drag a finished download out of the Downloads list as its file, onto a page or into the Finder.",
                 "Send links to a space: links from other apps that match none of your sites can go to a space you pick.",
@@ -672,7 +672,7 @@ enum WhatsNew {
                 "Go to a tab that has the page works without small windows too.",
                 "Find on Page finds text inside pages' own components, as on Reddit and MSN.",
                 "Extension popups take their content's size and follow it, growing and shrinking.",
-                "With AdGuard, Search no longer compiles its rules twice at every launch.",
+                "With AdGuard, Scout no longer compiles its rules twice at every launch.",
                 "A saved password is offered in the email box of more sign-ins.",
                 "Hidden on This Site… lets a restored row go at once, and can be moved.",
                 "A space's Colour… previews the colour as the window will wear it.",
@@ -689,7 +689,7 @@ enum WhatsNew {
                 "A closed tab's page process left spinning a core.",
                 "An extension's popup sent without its window's sign-ins, extension pages in quirks mode, and the extensions list closing as it opened.",
                 "A menu along the page's edge opening under the folded sidebar, and a tab dragged along the hidden sidebar opening Split View.",
-                "Settings › Themes in a narrow window, scroll bars on Search's own pages, the sidebar's foot buttons and long tab titles.",
+                "Settings › Themes in a narrow window, scroll bars on Scout's own pages, the sidebar's foot buttons and long tab titles.",
             ]
         ),
         Notes(
@@ -697,7 +697,7 @@ enum WhatsNew {
             headline: "Your fixes, and more of Arc's ways.",
             new: [
                 "Set Up Like Arc turns on Arc's newer habits too, and is offered on the welcome and after an Arc import.",
-                "Search › What's New… brings this card back.",
+                "Scout › What's New… brings this card back.",
                 "File › Open File…, Paste and Match Style, Open Link in Private Tab, Open Image in Split View and New Tab in Group.",
                 "A » at the end of the bookmarks bar for what doesn't fit, icons only if you like, and a middle-click or ⌘-click on a folder opens all of it.",
                 "Touch ID before a saved password is filled, in Settings › Passwords.",
@@ -837,7 +837,7 @@ enum WhatsNew {
                 "Folders in pinned rows, as in Arc. Settings › Spaces & Pins.",
                 "Capture… in the View menu: a picture of part of a page, or all of it.",
                 "Commands in the address field, as Arc's Command Bar.",
-                "History › Archived Tabs: the tabs Search closed by itself, for 30 days.",
+                "History › Archived Tabs: the tabs Scout closed by itself, for 30 days.",
                 "A colour for each space, from the space's menu.",
                 "The address field from any app, with a key of your own. Settings › Keyboard & Mouse.",
             ],
@@ -895,7 +895,7 @@ enum WhatsNew {
         ),
         Notes(
             version: "1.0.10", date: "8 November 2026",
-            headline: "Site permissions in the site card, Claude in Chrome can act in Search, ⇧⌘T brings tabs back as they were, and your fixes.",
+            headline: "Site permissions in the site card, Claude in Chrome can act in Scout, ⇧⌘T brings tabs back as they were, and your fixes.",
             new: [
                 "Site Permissions in the site card: camera, microphone, location and notifications, each Ask, Allow or Block.",
                 "Codes from Apple's Passwords app under the box that asks for one.",
@@ -906,7 +906,7 @@ enum WhatsNew {
             ],
             better: [
                 "The address field says where Return goes, and the key that raised it puts it away.",
-                "⇧⌘T brings a tab back with its Back and Forward, and brings back Settings, History and the other pages of Search.",
+                "⇧⌘T brings a tab back with its Back and Forward, and brings back Settings, History and the other pages of Scout.",
                 "Turning the blocker off for one site is a switch in the site's card.",
                 "With Tabs show: Letters, a tab's letter is beside its title.",
                 "⌘S slides the column at once, and keeping a bookmark no longer stalls a window with many tabs.",
@@ -964,7 +964,7 @@ enum WhatsNew {
             fixed: [
                 "Typing in a new tab no longer stops with a beep after the first letters.",
                 "The page under a peek no longer reacts to the pointer.",
-                "1Password no longer quits Search on macOS 15; Claude's and ChatGPT's side panels and Vimium C work again.",
+                "1Password no longer quits Scout on macOS 15; Claude's and ChatGPT's side panels and Vimium C work again.",
                 "Picture in picture's button takes you back to the video, and a paused full-screen video takes clicks.",
                 "And many more, most from your messages and pull requests.",
             ]
@@ -1014,7 +1014,7 @@ enum WhatsNew {
                 "Leaving a video's full screen happens in one move.",
                 "Pins in spaces you aren't in sleep and give their memory back.",
                 "A bookmark opens in a tab of its own, never in a pin's place.",
-                "Claude in Chrome signs in, and signs in again quietly each time Search starts.",
+                "Claude in Chrome signs in, and signs in again quietly each time Scout starts.",
                 "Stylus and Vimium C work.",
             ],
             fixed: [
@@ -1045,11 +1045,11 @@ enum WhatsNew {
                 "Find says “3 of 17”, paints every match, and can match case or whole words.",
                 "Downloads pause and resume.",
                 "Open Link in New Tab leaves you where you are; hold ⌥ to go to it.",
-                "Search can start with a fresh window: your pinned tabs, tab groups and named tabs, and none of last time's others.",
+                "Scout can start with a fresh window: your pinned tabs, tab groups and named tabs, and none of last time's others.",
                 "Intel Macs get a download of their own.",
             ],
             better: [
-                "Search is built for size, so all of this fits in 6.8 MB, and pages that change all the time, like a chat writing its answer, stay quick.",
+                "Scout is built for size, so all of this fits in 6.8 MB, and pages that change all the time, like a chat writing its answer, stay quick.",
                 "An extension's popup window opens as a small window, as in Chrome: a password manager's vault, a sign-in.",
                 "Esc closes a new tab you haven't used, and words typed into a new tab wait for you.",
                 "Tampermonkey installs scripts from a link, and SingleFile saves pages again.",
@@ -1096,12 +1096,12 @@ enum WhatsNew {
                 "Scrolling asks far less of the window, and a tab still loading no longer keeps the Mac busy.",
                 "Where links go, peeking at a link with a shift-click, and flicking the floating video to a corner are now on.",
                 "Tab managers and other extensions see every tab, in every window.",
-                "Window › Move & Resize and the Mac's tiling work with Search's window.",
+                "Window › Move & Resize and the Mac's tiling work with Scout's window.",
                 "⌘K always opens the list of your tabs, whatever the page.",
             ],
             fixed: [
                 "⌘← and ⌘→ go back and forward again.",
-                "Links from Notion and other apps bring Search to the front.",
+                "Links from Notion and other apps bring Scout to the front.",
                 "Addresses a dev server prints, like 0.0.0.0:3000, open.",
                 "The tabs you had at quit are the ones that come back.",
                 "The × closes a tab in the tab bar folded away with ⌘S.",
@@ -1124,7 +1124,7 @@ enum WhatsNew {
             fixed: [
                 "The holes found in this week's reviews: an extension could read files outside its own folder, and a page or an ad could open another app without asking.",
                 "Bitwarden signs in to a self-hosted server, and extension popups hear what changes while they're open.",
-                "A link from Mail brings Search to the front, and a full-screen video no longer goes black.",
+                "A link from Mail brings Scout to the front, and a full-screen video no longer goes black.",
                 "Your extensions may each ask once more for their permissions at their next update.",
             ]
         ),
@@ -1133,13 +1133,13 @@ enum WhatsNew {
             headline: "Passkeys, password managers and Google.",
             new: [
                 "A site's passkey button brings up the Mac's own passkey sheet: Touch ID, your iPhone, a security key.",
-                "Search can be the Mac's default browser.",
+                "Scout can be the Mac's default browser.",
                 "Each off until you turn it on in Settings: a bookmarks bar, a peek at a link with a shift-click, the video that follows you to another app, pages at 120 Hz, and where a link goes.",
                 "Mute a tab, share a page, copy a link as Markdown, the mouse's back and forward buttons, and spaces in the bar across the top.",
             ],
             better: [
                 "Faster to open, and new tabs in about 10 ms.",
-                "Pages see nothing of Search that Safari doesn't show them, and a saved password is offered only on its own site.",
+                "Pages see nothing of Scout that Safari doesn't show them, and a saved password is offered only on its own site.",
             ],
             fixed: [
                 "1Password, Bitwarden and Proton Pass.",
@@ -1155,7 +1155,7 @@ enum WhatsNew {
             ],
             better: [],
             fixed: [
-                "Search opens again on macOS 14.",
+                "Scout opens again on macOS 14.",
                 "Signing in to Google no longer reloads the page over and over with iCloud Passwords installed.",
                 "⌘1–⌘9 on every keyboard layout, Tab between a form's fields, dragging tabs, a double-click along the top to fill the screen, and the Mac's beep while typing.",
             ]
@@ -1198,7 +1198,7 @@ struct WhatsNewCard: View {
     @ObservedObject var prefs: Preferences = Shared.prefs
 
     /// The words on the card, short on purpose (WhatsNewTests holds them).
-    static let title = "Search is up to date"
+    static let title = "Scout is up to date"
     static let stopLabel = "Don't show this after updates"
     static let lines = ["A few small improvements and fixes.", "New: addresses like umbrel.local now open."]
 
@@ -1318,7 +1318,7 @@ struct ReleaseNotesPanel: View {
     private func version(_ note: WhatsNew.Notes) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
-                Text("Search \(note.version)")
+                Text("Scout \(note.version)")
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(Palette.ink)
                 if !note.date.isEmpty {

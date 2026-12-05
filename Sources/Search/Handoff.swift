@@ -47,7 +47,7 @@ struct Handoff: View {
             return
         }
         let rawTitle = (tab.name ?? tab.title).trimmingCharacters(in: .whitespacesAndNewlines)
-        let pageTitle = rawTitle.isEmpty ? (url.host ?? "Search") : rawTitle
+        let pageTitle = rawTitle.isEmpty ? (url.host ?? "Scout") : rawTitle
 
         if let existing = window.userActivity, existing.activityType == NSUserActivityTypeBrowsingWeb {
             existing.title = pageTitle

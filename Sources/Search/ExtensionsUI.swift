@@ -466,7 +466,7 @@ struct StoreOffer: View {
                     Image(systemName: "puzzlepiece.extension")
                         .font(.system(size: 11, weight: .medium))
                         .foregroundStyle(Palette.muted)
-                    Text(extensions.busy.contains(id) ? "Adding…" : "Add this extension to Search")
+                    Text(extensions.busy.contains(id) ? "Adding…" : "Add this extension to Scout")
                         .font(.system(size: 12.5))
                         .foregroundStyle(Palette.ink)
                     if extensions.busy.contains(id) {
@@ -526,7 +526,7 @@ struct HomePageLine: View {
                         get: { current ?? "" },
                         set: { extensions.setNewTabPage($0.isEmpty ? nil : $0) }
                     )) {
-                        Text("Search's own").tag("")
+                        Text("Scout's own").tag("")
                         Divider()
                         ForEach(askers) { Text($0.name).tag($0.id) }
                     }

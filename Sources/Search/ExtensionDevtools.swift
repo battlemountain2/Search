@@ -539,7 +539,7 @@ extension ExtensionDevtools {
           if (typeof callback !== "function") return promise;
           promise.then(callback, (error) => withLastError(error, () => callback(undefined)));
         };
-        const unsupported = (name, callback) => withCallback(Promise.reject(new Error("chrome.devtools." + name + " is not supported by Search.")), callback);
+        const unsupported = (name, callback) => withCallback(Promise.reject(new Error("chrome.devtools." + name + " is not supported by Scout.")), callback);
         const failed = (error) => [null, { isError: true, code: "E_FAILED", description: String(error && error.message || error), details: [] }];
 
         const inspectedWindow = {
@@ -575,7 +575,7 @@ extension ExtensionDevtools {
             const created = ask("panels.create", [String(title || ""), String(iconPath || ""), page]).then((id) => {
               const panel = {
                 onShown: event(), onHidden: event(), onSearch: event(),
-                createStatusBarButton() { throw new Error("DevTools status bar buttons are not supported by Search."); },
+                createStatusBarButton() { throw new Error("DevTools status bar buttons are not supported by Scout."); },
                 show() { return ask("panels.show", [id]); },
               };
               made.set(id, { panel, page: page.replace(/^\//, ""), frame: null, loaded: false });

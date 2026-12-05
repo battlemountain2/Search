@@ -497,8 +497,8 @@ final class AgentSession: ObservableObject, Identifiable {
 
     /// Why "Always allow" isn't offered, or nil when it is.
     var noAlways: String? {
-        guard AgentTrust.shared.usable else { return "this copy of Search has nowhere safe to keep it" }
-        guard let launcher else { return "Search couldn't tell which program started it" }
+        guard AgentTrust.shared.usable else { return "this copy of Scout has nowhere safe to keep it" }
+        guard let launcher else { return "Scout couldn't tell which program started it" }
         return launcher.unrememberable
     }
 
@@ -674,7 +674,7 @@ final class AgentControl: ObservableObject {
             let busy = session != nil
             let refusal = AgentRefusal(
                 code: busy ? "busy" : "not_now",
-                message: busy ? "Another agent is using Search" : "Search was just told no, or stopped",
+                message: busy ? "Another agent is using Scout" : "Scout was just told no, or stopped",
                 hint: busy ? "Wait for it to finish." : "Ask again in a few seconds, once."
             )
             Self.write(refusal.said, to: fd)
@@ -858,8 +858,8 @@ final class AgentControl: ObservableObject {
         switch code {
         case "hello_first": return "Say hello first"
         case "said_hello": return "Already said"
-        case "not_allowed": return "You were not allowed to use Search"
-        default: return "Stopped in Search"
+        case "not_allowed": return "You were not allowed to use Scout"
+        default: return "Stopped in Scout"
         }
     }
 
@@ -879,7 +879,7 @@ final class AgentControl: ObservableObject {
             AgentTrust.shared.suspend(client: session.client, also: session.admittedBy)
             Self.log.notice("stopped: \(session.client, privacy: .public) is asked about again from now on")
         }
-        session.hello?(AgentRefusal(code: "stopped", message: "Stopped in Search").said)
+        session.hello?(AgentRefusal(code: "stopped", message: "Stopped in Scout").said)
         session.hello = nil
         session.consent.end()
         // What was said last goes if the socket takes it now; nothing waits.
@@ -1027,7 +1027,7 @@ final class AgentControl: ObservableObject {
             began(session)
             pump(session)
         } else {
-            hello?(AgentRefusal(code: "not_allowed", message: "You were not allowed to use Search").said)
+            hello?(AgentRefusal(code: "not_allowed", message: "You were not allowed to use Scout").said)
             // Said, then gone.
             DispatchQueue.main.async { [weak self, weak session] in
                 if let self, let session { self.end(session, "not allowed") }
@@ -1175,7 +1175,7 @@ final class AgentControl: ObservableObject {
             // Said first, so the client knows to ask again when it next
             // needs Search, rather than taking it for Stop.
             say(["error": ["code": "idle", "message": "Let go after a while with nothing asked",
-                           "hint": "Connect again when you next need Search."]], to: session)
+                           "hint": "Connect again when you next need Scout."]], to: session)
             end(session, "idle")
         }
     }
@@ -1256,7 +1256,7 @@ final class AgentControl: ObservableObject {
             session.browser = key.map { $0.privateWindow ? Browsers.regularWindow(profile: $0.profileID, foreground: true) : $0 }
                 ?? Browsers.primary
             guard session.browser != nil else {
-                refuse(AgentRefusal(code: "no_window", message: "Search has no window open"))
+                refuse(AgentRefusal(code: "no_window", message: "Scout has no window open"))
                 end(session, "no window")
                 return
             }
@@ -1337,7 +1337,7 @@ final class AgentControl: ObservableObject {
                     throw AgentRefusal(code: "bad_key", message: "Not a key this can press",
                                        hint: "Enter, Tab, Escape, Backspace, an arrow, or one character, after shift+, alt+ or ctrl+. Never cmd.")
                 }
-                guard live(session) else { throw AgentRefusal(code: "stopped", message: "Stopped in Search") }
+                guard live(session) else { throw AgentRefusal(code: "stopped", message: "Stopped in Scout") }
                 PageRoom.shared.house(tab)
                 let since = Date(), before = tab.address
                 PageHands.key(tab.web, code: key.code, characters: key.characters, flags: key.flags)
@@ -1352,7 +1352,7 @@ final class AgentControl: ObservableObject {
                 answer(["bye": true])
                 DispatchQueue.main.async { [weak self] in self?.end(session, "it said goodbye") }
             default:
-                throw AgentRefusal(code: "no_verb", message: "Search doesn't do “\(verb)” for an agent")
+                throw AgentRefusal(code: "no_verb", message: "Scout doesn't do “\(verb)” for an agent")
             }
         } catch let refusal as AgentRefusal {
             refuse(refusal)
@@ -1363,7 +1363,7 @@ final class AgentControl: ObservableObject {
 
     private static let badAddress = AgentRefusal(
         code: "refused_address", message: "Only http and https addresses",
-        hint: "Search's own pages, Settings, extensions and files are not for agents."
+        hint: "Scout's own pages, Settings, extensions and files are not for agents."
     )
 
     /// The tab a request's page handle names, if it may be used that way.
@@ -1407,7 +1407,7 @@ final class AgentControl: ObservableObject {
     private func page(_ tab: Tab, _ session: AgentSession, _ script: String,
                       _ done: @escaping (Result<[String: Any], AgentRefusal>) -> Void) {
         guard live(session) else {
-            done(.failure(AgentRefusal(code: "stopped", message: "Stopped in Search")))
+            done(.failure(AgentRefusal(code: "stopped", message: "Stopped in Scout")))
             return
         }
         let web: WKWebView
@@ -1422,7 +1422,7 @@ final class AgentControl: ObservableObject {
         }
         web.evaluateJavaScript(script, in: nil, in: Web.world) { [weak self] result in
             guard let self, live(session) else {
-                done(.failure(AgentRefusal(code: "stopped", message: "Stopped in Search")))
+                done(.failure(AgentRefusal(code: "stopped", message: "Stopped in Scout")))
                 return
             }
             switch result {
@@ -1493,7 +1493,7 @@ final class AgentControl: ObservableObject {
         func finish(late: Bool = false) {
             guard !answered else { return }
             answered = true
-            guard live(session) else { return answer(AgentRefusal(code: "stopped", message: "Stopped in Search").said) }
+            guard live(session) else { return answer(AgentRefusal(code: "stopped", message: "Stopped in Scout").said) }
             var out = describe(tab, session)
             if late { out["timeout"] = true }
             answer(out)
@@ -1774,7 +1774,7 @@ final class AgentControl: ObservableObject {
             switch result {
             case .failure(let refusal): answer(refusal.said)
             case .success(let seen):
-                guard self.live(session) else { return answer(AgentRefusal(code: "stopped", message: "Stopped in Search").said) }
+                guard self.live(session) else { return answer(AgentRefusal(code: "stopped", message: "Stopped in Scout").said) }
                 let since = Date()
                 guard let at = seen["at"] as? [Double], PageHands.click(tab.web, at: at) else {
                     answer(AgentRefusal(code: "not_clicked", message: "The page had nowhere to click").said)
@@ -1828,7 +1828,7 @@ final class AgentControl: ObservableObject {
                         SecureInput.resign(web)
                         SecureInput.scheduleRelease()
                     }
-                    return answer(AgentRefusal(code: "stopped", message: "Stopped in Search").said)
+                    return answer(AgentRefusal(code: "stopped", message: "Stopped in Scout").said)
                 }
                 PageHands.type(text, into: web)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -1940,7 +1940,7 @@ final class AgentControl: ObservableObject {
             }
             guard self.live(session) else {
                 putBack()
-                return answer(AgentRefusal(code: "stopped", message: "Stopped in Search").said)
+                return answer(AgentRefusal(code: "stopped", message: "Stopped in Scout").said)
             }
             PageHands.snapshot(tab.web, width: width) { taken in
                 putBack()
