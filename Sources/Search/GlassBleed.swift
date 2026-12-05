@@ -20,7 +20,7 @@ enum GlassBleed {
     /// The document-start script that gives the site's ground up, or nil
     /// when this page keeps its own: glass off, bleed off, or a site the
     /// prototype doesn't know.
-    static func script(for host: String?) -> String? {
+    @MainActor static func script(for host: String?) -> String? {
         guard Shared.prefs.glass, Shared.prefs.glassBleed, knows(host) else { return nil }
         return page
     }
