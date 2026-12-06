@@ -1546,6 +1546,9 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// it — which is the difference between a browser that starts in half a
     /// second with twenty tabs and one that doesn't.
     private(set) var pending: URL? {
+        willSet {
+            if (newValue != nil) != (pending != nil) { objectWillChange.send() }
+        }
         didSet {
             if pending == nil, oldValue != nil { TidyTitles.saw(self) }
             if pending == nil { restored = false }
@@ -1557,13 +1560,11 @@ final class Tab: ObservableObject, Identifiable, HandsKeysBack {
     /// put down with ⌘W or put to sleep is.
     private(set) var restored = false
 
-    /// Shown faded, as a tab holding no page is: not a pin that is only
-    /// waiting to be opened since launch. Pins stay awake, and one that was
-    /// never let go looked asleep (faded with Dim sleeping tabs on, and its
-    /// square too) until first opened; a pin put down with ⌘W, put to sleep
-    /// by hand, or let go in another space or with every window closed still
-    /// looks it.
-    var looksAsleep: Bool { asleep && !(pin != nil && restored) }
+    /// Shown faded, as a tab holding no page is: a pin only waiting to be
+    /// opened since launch looks asleep too, the way the fork always had
+    /// it, as does a pin put down with ⌘W, put to sleep by hand, or let go
+    /// in another space or with every window closed.
+    var looksAsleep: Bool { asleep }
 
     /// For a tab put to sleep for not being looked at: the page's own history
     /// — the back list, the page, where it was scrolled to — handed to the

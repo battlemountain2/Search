@@ -3,12 +3,11 @@ import WebKit
 import XCTest
 @testable import Search
 
-/// With Dim sleeping tabs on, pins looked asleep although Settings says
-/// pinned tabs stay awake. They do: neither the clock nor memory pressure
-/// lets a pin in the space on screen go. But a pin brought back from the
-/// last session holds no page until it is first opened, and that alone
-/// faded it. A pin only waiting since launch now looks awake; a pin let go
-/// of (⌘W, Put to Sleep, asleep in another space) still looks asleep.
+/// With Dim sleeping tabs on, a pin holding no page looks asleep: one
+/// brought back from the last session and only waiting since launch, and
+/// one let go of (⌘W, Put to Sleep, asleep in another space) alike. That
+/// is the fork's original behavior, restored after the upstream merge made
+/// pins waiting since launch look awake instead.
 @MainActor
 final class PinLooksAwakeTests: XCTestCase {
     private let site = URL(string: "https://pinned.example/")!
@@ -26,10 +25,10 @@ final class PinLooksAwakeTests: XCTestCase {
         return tab
     }
 
-    func testAPinWaitingSinceLaunchLooksAwake() {
+    func testAPinWaitingSinceLaunchLooksAsleep() {
         let tab = restored(pinned: true)
         XCTAssertTrue(tab.asleep, "it holds no page yet")
-        XCTAssertFalse(tab.looksAsleep, "but nothing let it go")
+        XCTAssertTrue(tab.looksAsleep, "waiting since launch still looks asleep")
     }
 
     func testATabWaitingSinceLaunchStillLooksAsleep() {
