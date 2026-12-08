@@ -94,6 +94,40 @@ final class SafariSearchRankingTests: XCTestCase {
         XCTAssertEqual(deduped.last?.key, "coffee shop")
     }
 
+    func testDedupeOffersPreservesMultipleOpenTabsWithSameURL() throws {
+        let sameURL = try XCTUnwrap(URL(string: "https://same.example/docs"))
+        let firstID = UUID()
+        let secondID = UUID()
+        let raw = [
+            Suggestion(key: "Docs", title: "same.example/docs", url: sameURL, kind: .open, tab: firstID),
+            Suggestion(key: "Docs", title: "same.example/docs", url: sameURL, kind: .open, tab: secondID),
+            Suggestion(key: "same.example/docs", title: "Docs", url: sameURL, kind: .bookmark),
+            Suggestion(key: "same.example/docs", title: "Docs", url: sameURL, kind: .visited),
+        ]
+
+        let deduped = Browser.dedupeOffers(raw)
+        XCTAssertEqual(deduped.filter { $0.kind == .open }.compactMap(\.tab), [firstID, secondID])
+        XCTAssertEqual(deduped.map(\.kind), [.open, .open, .bookmark])
+
+        _ = NSApplication.shared
+        let browser = Browser(record: WindowRecord())
+        let saved = (browser.prefs.engineSuggests, browser.prefs.wikipediaPreviews)
+        defer {
+            (browser.prefs.engineSuggests, browser.prefs.wikipediaPreviews) = saved
+            browser.closeAll()
+        }
+        browser.prefs.engineSuggests = false
+        browser.prefs.wikipediaPreviews = false
+        browser.newTab()
+        let firstTab = browser.open(sameURL, foreground: false)
+        let secondTab = browser.open(sameURL, foreground: false)
+
+        browser.edit()
+        browser.typed = "same"
+        let openRows = browser.offers.filter { $0.kind == .open }
+        XCTAssertEqual(Set(openRows.compactMap(\.tab)), Set([firstTab.id, secondTab.id]))
+    }
+
     func testExactCommandRemainsAboveTopHitAndSearch() throws {
         _ = NSApplication.shared
         let browser = Browser(record: WindowRecord())

@@ -143,4 +143,29 @@ final class BangTests: XCTestCase {
         XCTAssertEqual(browser.offers.first?.title, "GitHub")
         XCTAssertEqual(browser.offers.first?.url.absoluteString, "https://github.com/search?q=swift")
     }
+
+    func testBangPlaceOffersCapCombinedRowsAtThree() throws {
+        _ = NSApplication.shared
+        let browser = Browser(record: WindowRecord())
+        let pastQueries = [
+            try XCTUnwrap(URL(string: "https://github.com/search?q=swift%20actor")),
+            try XCTUnwrap(URL(string: "https://github.com/search?q=swift%20async")),
+            try XCTUnwrap(URL(string: "https://github.com/search?q=swift%20atomics")),
+        ]
+        for (index, url) in pastQueries.enumerated() {
+            browser.history.record(url, title: "GitHub Search \(index)")
+        }
+        defer {
+            for url in pastQueries { browser.history.forget(History.identity(for: url)) }
+            browser.closeAll()
+        }
+
+        browser.newTab()
+        browser.edit()
+        let result = browser.placeOffers(for: "!gh swift")
+        XCTAssertLessThanOrEqual(result.offers.count, 3)
+        XCTAssertEqual(result.offers.count, 3)
+        XCTAssertEqual(result.offers.first?.kind, .search)
+        XCTAssertEqual(result.offers.dropFirst().map(\.kind), [.searched, .searched])
+    }
 }

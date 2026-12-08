@@ -663,7 +663,7 @@ final class Browser: NSObject, ObservableObject {
 
     /// Removes duplicate rows while preserving the highest-priority row first:
     /// duplicate row IDs, duplicate search/suggestion queries (case-insensitive),
-    /// and duplicate URLs (by `History.identity`) among local place rows.
+    /// and duplicate URLs (by `History.identity`) among non-open place rows.
     static func dedupeOffers(_ list: [Suggestion]) -> [Suggestion] {
         var seenIDs = Set<String>()
         var seenSearchKeys = Set<String>()
@@ -675,10 +675,10 @@ final class Browser: NSObject, ObservableObject {
             case .search, .suggested, .searched:
                 let normalized = offer.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
                 guard seenSearchKeys.insert(normalized).inserted else { continue }
-            case .open, .bookmark, .visited, .known, .elsewhere:
+            case .bookmark, .visited, .known, .elsewhere:
                 let identity = History.identity(for: offer.url)
                 guard seenPlaceURLs.insert(identity).inserted else { continue }
-            case .answer, .wikipedia, .command:
+            case .open, .answer, .wikipedia, .command:
                 break
             }
             out.append(offer)
@@ -10744,7 +10744,7 @@ final class Browser: NSObject, ObservableObject {
                 list.append(Suggestion(key: typed, title: bang.name, url: asked, kind: .search))
                 let site = SearchSite(name: bang.name, host: bang.host, template: bang.template)
                 let token = typed.trimmingCharacters(in: .whitespaces).prefix(while: { !$0.isWhitespace })
-                list += searchedOffers(for: rest, on: site, typedBefore: String(token) + " ")
+                list += searchedOffers(for: rest, on: site, typedBefore: String(token) + " ").prefix(max(0, 3 - list.count))
             } else if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
                let asked = Engine.url(for: rest, template: keyword.template) {
                 list.append(Suggestion(key: typed, title: keyword.name, url: asked, kind: .search))
