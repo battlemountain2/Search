@@ -239,7 +239,8 @@ private struct PaneLayers: View {
                 if !browser.blankFieldOnWindow {
                     if tab.isBlank { HomeGrid(browser: browser, fitted: true) }
                     if !browser.fieldOnWindow, !browser.fieldOverPeek, !tab.isBlank || browser.showsBlankField {
-                        Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id)
+                        Omnibox(browser: browser, over: !tab.isBlank, fitted: true, tab: tab.id,
+                                corner: corner, squareTop: squareTop)
                     }
                 }
             }

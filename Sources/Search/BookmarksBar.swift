@@ -118,6 +118,7 @@ struct BookmarksBar: View {
         .background {
             // In the card, the card's own ground.
             if ground != .card {
+                let matched = ground == .continuous && browser.prefs.toolbarMatchesPage
                 ZStack {
                     // On glass the window's ground, colour and all, shows
                     // through (Glass.swift).
@@ -126,9 +127,14 @@ struct BookmarksBar: View {
                     } else if !browser.glassy {
                         ground == .frame ? Palette.frame : Palette.ground
                     }
-                    // The tabs' wash carried on under them, or the colour
-                    // stopped at the bar's edge.
-                    if !browser.glassy && !browser.homeBehindChrome { SpaceWash(look: browser.wash) }
+                    // When joined to the page with Match Page Color on, carry
+                    // the page tint down into the bookmarks bar so it matches
+                    // ToolbarContrastModifier above; otherwise keep the wash.
+                    if matched {
+                        ToolbarTint(tab: browser.active, wash: browser.glassy || browser.homeBehindChrome ? nil : browser.wash)
+                    } else if !browser.glassy && !browser.homeBehindChrome {
+                        SpaceWash(look: browser.wash)
+                    }
                 }
             }
         }

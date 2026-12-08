@@ -31,6 +31,16 @@ struct SideBar: View {
     /// The greys for that ground, handed down to every row, pin and door.
     private var greys: Greys { onFrame ? .frame : .white }
 
+    /// Whether the column draws its hairline down its inner edge: off the
+    /// frame, where the page meets it edge to edge, or with Home behind the
+    /// tabs. Not while it lies on the glass beside the page: there the
+    /// light hairline read as a white border down a dark page, the glass and
+    /// the page meeting plainly enough without it, as beside the card.
+    /// Folded out over the page, the column keeps it.
+    static func edgeLine(onFrame: Bool, onGlass: Bool, homeBehind: Bool, folded: Bool) -> Bool {
+        (!onFrame && !onGlass) || (homeBehind && !folded)
+    }
+
     @Namespace private var pill
     /// The live tab's glass, when it is glass (LiquidTab.swift). Kept, not
     /// watched: only its panes read it, and they watch it themselves. As a
@@ -406,7 +416,8 @@ struct SideBar: View {
         }
         .clipped()
         .overlay(alignment: innerEdge) {
-            if !prefs.zenBorderless, !onFrame || (browser.homeBehindChrome && !browser.folded) {
+            if !prefs.zenBorderless, Self.edgeLine(onFrame: onFrame, onGlass: browser.glassUnder,
+                                                   homeBehind: browser.homeBehindChrome, folded: browser.folded) {
                 Rectangle().fill(Palette.hairline).frame(width: 1)
             }
         }
@@ -960,7 +971,7 @@ struct SideBar: View {
                     .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                     // The live tab as a pane of Liquid Glass, held to the
                     // room (LiquidTab.swift). Nothing unless it is on.
-                    .liveLens(browser, motion: lens)
+                    .liveLens(browser, motion: lens, spills: .horizontal)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         room.height = $0
                         refit()
@@ -1432,7 +1443,7 @@ struct SideBar: View {
             }
         } }
         .coordinateSpace(name: "pins")
-        .liveLens(browser, motion: pinLens)
+        .liveLens(browser, motion: pinLens, spills: [.horizontal, .vertical])
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("column")) }) { [frames] in frames.grid = $0 }
     }
 
@@ -2922,6 +2933,8 @@ private struct SideRow: View, Equatable {
     /// Any other tab asleep, with Settings › Tabs › Dim sleeping tabs on:
     /// faded until the pointer is on it.
     private var dim: Bool { prefs.dimsSleepingTabs && tab.looksAsleep && !live && !hovering && !putAway }
+    /// Whether resting on this row shows a hover preview card (PinPreview.swift).
+    private var previewsEnabled: Bool { prefs.pinPreviews && (tab.pin != nil || prefs.tabPreviews) }
 
     var body: some View {
         let _ = Bench.count("row")
@@ -3132,6 +3145,7 @@ private struct SideRow: View, Equatable {
             Bench.rowAppeared(now, hover: hover)
         }
         .contextMenu { if interactive { TabMenu(browser: browser, tab: tab, close: close) } }
+        .help(previewsEnabled ? "" : tab.label)
         .modifier(SplitDropMarks(browser: browser, tab: tab, on: interactive && prefs.splitView,
                                  hint: tab.pin == nil && prefs.dropsOntoTabs))
         .animation(nil, value: hovering)
@@ -3147,7 +3161,30 @@ private struct SideRow: View, Equatable {
 
     private func hover(_ over: Bool) {
         hovering = over
-        if interactive, !editing, tab.pin != nil || prefs.tabPreviews { PinPreview.hover(over, tab: tab, in: browser) }
+        hoverTask?.cancel()
+        guard interactive, !editing, !tab.isBlank, previewsEnabled, browser.active !== tab else {
+            showingHovercard = false
+            return
+        }
+        if over {
+            let task = DispatchWorkItem {
+                MainActor.assumeIsolated {
+                    if hovering, !editing, !tab.isBlank, PinPreview.refusal(tab, in: browser) == nil {
+                        showingHovercard = true
+                    }
+                }
+            }
+            hoverTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: task)
+        } else {
+            let task = DispatchWorkItem {
+                if !hovering && !isHoveringCard {
+                    showingHovercard = false
+                }
+            }
+            hoverTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: task)
+        }
     }
 
     @ViewBuilder

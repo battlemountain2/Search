@@ -98,7 +98,7 @@ struct AddressLine: View {
                     if let trailing { trailing }
                     // The site card (#1240), for a page on the web.
                     if tab.isWeb {
-                        button("slider.horizontal.3", help: "Site Settings") {
+                        HoverButton(symbol: "slider.horizontal.3", help: "Site Settings") {
                             guard let under = line.view, let from = options.view else { return }
                             SiteCardPanel.toggle(for: tab, in: browser, under: under, button: from, trailing: cardAtEnd)
                         }
@@ -151,16 +151,30 @@ struct AddressLine: View {
             }
         }
 
-        private func button(_ symbol: String, help: String, action: @escaping () -> Void) -> some View {
-            Button(action: action) {
-                Image(systemName: symbol)
-                    .font(.system(size: 11, weight: .medium))
-                    .foregroundStyle(Palette.muted)
-                    .frame(width: 22, height: 22)
-                    .contentShape(Rectangle())
+        private struct HoverButton: View {
+            let symbol: String
+            let help: String
+            let action: () -> Void
+            @Environment(\.greys) private var greys
+            @State private var hovering = false
+
+            var body: some View {
+                Button(action: action) {
+                    Image(systemName: symbol)
+                        .font(.system(size: 11, weight: .medium))
+                        .foregroundStyle(hovering ? Palette.ink : Palette.muted)
+                        .frame(width: 22, height: 22)
+                        .background(
+                            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                .fill(hovering ? greys.wash : .clear)
+                        )
+                        .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .onHover { hovering = $0 }
+                .animation(Motion.quick, value: hovering)
+                .help(help)
             }
-            .buttonStyle(.plain)
-            .help(help)
         }
     }
 }

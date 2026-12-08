@@ -419,7 +419,7 @@ enum SettingsIndex {
               more: "The bar comes back as soon as the tab on screen is a new one, also with the column folded away.",
               keys: ["bookmarks.newTabOnly"], words: ["favorites bar", "bookmarks toolbar", "new tab", "only", "hide", "chrome", "edge"]),
         .init(id: "bookmarks.extras", group: "tablook", icon: "bookmark",
-              title: "Bookmarks bar", detail: "Icons only, or only on new tabs",
+              title: "Bookmarks bar", detail: "Show each bookmark as its site's icon",
               kind: .wide, advanced: true),
         .init(id: "bookmarks.iconsOnly", group: "tablook", icon: "square.grid.2x2",
               title: "Show icons only on the bookmarks bar", detail: "Each bookmark as its site's icon, its name on hover",

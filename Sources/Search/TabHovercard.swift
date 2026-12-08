@@ -26,17 +26,7 @@ struct TabHovercard: View {
                 .onAppear(perform: preparePlayerPreview)
         } else {
             contents
-                .background {
-                    ZStack {
-                        VisualEffectView(material: .popover, blendingMode: .withinWindow)
-                        Palette.ground.opacity(0.85)
-                    }
-                }
-                .clipShape(.rect(cornerRadius: 12))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 12)
-                        .strokeBorder(Palette.hairline.opacity(0.8), lineWidth: 0.8)
-                }
+                .popoverGround()
                 .onHover { over in
                     isHoveringCard = over
                     if !over {
@@ -365,7 +355,7 @@ private struct HovercardPill: View {
                     .lineLimit(1)
                     .foregroundStyle(disabled ? Palette.muted.opacity(0.5) : Palette.ink)
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 2)
             .padding(.vertical, 4)
             .frame(maxWidth: .infinity, minHeight: 22)
             .background(

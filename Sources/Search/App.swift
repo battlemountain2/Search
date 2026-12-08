@@ -795,9 +795,9 @@ struct ContentView: View {
             let side = chrome.width + (browser.folded && browser.prefs.sideHides ? Fold.hiddenEdge : 0)
 
             if rowsInCard {
-                let matched = browser.prefs.toolbarMatchesPage && browser.active?.isBlank == false && browser.active?.toolbarThemeColor != nil
+                let matched = showZenTopBar && browser.prefs.toolbarMatchesPage && browser.active?.isBlank == false && browser.active?.toolbarThemeColor != nil
                 CardHead(scale: displayScale, seamless: matched || (browser.active?.isBlank ?? true)) {
-                    if browser.prefs.toolbarMatchesPage {
+                    if showZenTopBar && browser.prefs.toolbarMatchesPage {
                         ToolbarTint(tab: browser.active, wash: browser.wash)
                     }
                 }
@@ -828,7 +828,7 @@ struct ContentView: View {
             // The bookmarks bar, under Dynamic Mode or above the page's card.
             if barShown {
                 let far = farGap + panelRoom
-                let adapt = (rowGround == .card || rowGround == .continuous) && browser.prefs.toolbarMatchesPage
+                let adapt = showZenTopBar && (rowGround == .card || rowGround == .continuous) && browser.prefs.toolbarMatchesPage
                 BookmarksBar(browser: browser, bookmarks: browser.bookmarks, ground: rowGround)
                     .modifier(ToolbarContrastModifier(tab: browser.active, enabled: adapt))
                     .padding(.leading, sideOnRight ? far : side)
