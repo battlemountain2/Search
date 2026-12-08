@@ -960,8 +960,9 @@ final class Preferences: ObservableObject {
     /// code that asks and the tests that turn it off; never written.
     @Published var searchesSites = true
     /// Suggestions from the search engine under the address field, as you
-    /// type (see EngineSuggest.swift). Off unless asked for: what is typed
-    /// is sent to the engine while it is typed.
+    /// type (see EngineSuggest.swift). On by default when unset (Brayan,
+    /// 7 Dec 2026); an explicit off choice stays off. What is typed is sent
+    /// to the engine while it is typed.
     @Published var engineSuggests: Bool {
         didSet { store.set(engineSuggests, forKey: "search.suggest") }
     }
@@ -2176,7 +2177,8 @@ final class Preferences: ObservableObject {
         newTabPlace = store.string(forKey: "tabs.newPlace").flatMap(NewTabPlace.init(rawValue:)) ?? .next
         startsFresh = store.bool(forKey: Preferences.freshKey)
         confirmsQuit = store.bool(forKey: Preferences.confirmQuitKey)
-        engineSuggests = store.bool(forKey: "search.suggest")
+        // Default ON when unset (Brayan, 7 Dec 2026); preserve explicit false.
+        engineSuggests = store.object(forKey: "search.suggest") as? Bool ?? true
         wikipediaPreviews = store.object(forKey: "search.wikipedia") as? Bool ?? true
         searchGlass = store.object(forKey: "search.glass") as? Bool ?? true
         siteNotifications = store.object(forKey: "notifications.ask") as? Bool ?? true

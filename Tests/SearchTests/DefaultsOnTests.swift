@@ -16,9 +16,10 @@ final class DefaultsOnTests: XCTestCase {
     static let keys = ["privacy.httpsFirst", "tabs.undoReopens", "video.keys", "tabs.popupWindows", "tabs.frontBeside",
                        "tabs.swipeBackCloses", "reader.follows", "pages.capture", "sites.styles",
                        "home.grid", Motion.lightKey, "float.minimize", "pins.folders", "commandbar",
-                       "sidebar.player", "tabs.pinCounts", "fold.loadingLine", "wheel.smooth", "menu.goToSelection"]
+                       "sidebar.player", "tabs.pinCounts", "fold.loadingLine", "wheel.smooth", "menu.goToSelection",
+                       "search.suggest"]
     /// Still off unless turned on.
-    static let offKeys = ["tabs.newAfterLast", "search.suggest", "pages.bounce", "passwords.fill.prove", "tabs.lazy", "links.little.tabs"]
+    static let offKeys = ["tabs.newAfterLast", "pages.bounce", "passwords.fill.prove", "tabs.lazy", "links.little.tabs"]
 
     private func read(_ prefs: Preferences) -> [String: Bool] {
         ["privacy.httpsFirst": prefs.triesHTTPSFirst && HTTPSFirst.on,
@@ -39,7 +40,8 @@ final class DefaultsOnTests: XCTestCase {
          "tabs.pinCounts": prefs.showsPinCounts,
          "wheel.smooth": prefs.wheelGlides && WheelGlide.on,
          "fold.loadingLine": prefs.showsLoadingLine,
-         "menu.goToSelection": prefs.goToSelection]
+         "menu.goToSelection": prefs.goToSelection,
+         "search.suggest": prefs.engineSuggests]
     }
 
     func testOnWithNoLineOffWithALineSayingOff() {
@@ -58,7 +60,7 @@ final class DefaultsOnTests: XCTestCase {
         all.forEach(store.removeObject(forKey:))
         let fresh = Preferences()
         XCTAssertEqual(read(fresh), Dictionary(uniqueKeysWithValues: Self.keys.map { ($0, true) }))
-        XCTAssertFalse(fresh.engineSuggests)
+        XCTAssertTrue(fresh.engineSuggests)
         XCTAssertFalse(fresh.bounces)
         XCTAssertFalse(fresh.asksBeforeFilling)
         XCTAssertFalse(fresh.lazyTabs)

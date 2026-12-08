@@ -141,7 +141,7 @@ final class EngineSuggestTests: XCTestCase {
         }
         browser.prefs.engine = .duckduckgo
         browser.prefs.engineSuggests = false
-        XCTAssertNil(browser.engineQuestion(for: "coffee"), "off by default: nothing asked")
+        XCTAssertNil(browser.engineQuestion(for: "coffee"), "explicitly off: nothing asked")
 
         browser.prefs.engineSuggests = true
         let question = try XCTUnwrap(browser.engineQuestion(for: "coffee"))
@@ -160,6 +160,29 @@ final class EngineSuggestTests: XCTestCase {
         browser.newShyTab()
         XCTAssertEqual(browser.active?.shy, true)
         XCTAssertNil(browser.engineQuestion(for: "coffee"), "a private tab never asks")
+    }
+
+    func testEngineSuggestsDefaultsOnWhenUnsetAndRespectsExplicitOff() {
+        let store = Store.settings
+        let saved = store.object(forKey: "search.suggest")
+        defer {
+            if let saved { store.set(saved, forKey: "search.suggest") } else { store.removeObject(forKey: "search.suggest") }
+            _ = Preferences()
+        }
+
+        store.removeObject(forKey: "search.suggest")
+        let unsetPrefs = Preferences()
+        XCTAssertTrue(unsetPrefs.engineSuggests, "unset search.suggest defaults ON")
+        XCTAssertNil(store.object(forKey: "search.suggest"), "reading default does not write a pref key")
+
+        store.set(false, forKey: "search.suggest")
+        let explicitOff = Preferences()
+        XCTAssertFalse(explicitOff.engineSuggests, "explicit false stays off")
+
+        store.set(true, forKey: "search.suggest")
+        let explicitOn = Preferences()
+        XCTAssertTrue(explicitOn.engineSuggests)
+        XCTAssertTrue(SyncSettings.defaultChanged.contains("search.suggest"))
     }
 
     func testAKeywordIsNotAskedAbout() {

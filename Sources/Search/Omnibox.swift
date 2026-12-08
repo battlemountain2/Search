@@ -265,10 +265,11 @@ struct Omnibox: View {
 
     private typealias IndexedOffer = (offset: Int, element: Suggestion)
 
-    private func rows(_ offers: [IndexedOffer], inPanel: Bool) -> some View {
+    private func rows(_ offers: [IndexedOffer], inPanel: Bool, topHitOffset: Int? = nil) -> some View {
         ForEach(offers, id: \.element.id) { index, offer in
+            let featured = index == topHitOffset || offer.kind.panelRank == 0
             Row(offer: offer, picked: browser.picked == index, inPanel: inPanel, faviconVersion: typing.faviconVersion,
-                copied: typing.copiedOffer == offer.id)
+                copied: typing.copiedOffer == offer.id, isFeatured: featured)
                 .contentShape(Rectangle())
                 .onTapGesture { browser.take(offer) }
                 .id(offer.id)
@@ -285,17 +286,24 @@ struct Omnibox: View {
         if browser.summoning {
             rows(offers, inPanel: inPanel)
         } else {
-            let primary = offers.filter { !$0.element.kind.isLocalResult }
-            let local = offers.filter { $0.element.kind.isLocalResult }
-            let featured = primary.prefix { $0.element.kind.panelRank == 0 }
-            rows(Array(featured), inPanel: inPanel)
-            let remaining = Array(primary.dropFirst(featured.count))
-            if !featured.isEmpty, !remaining.isEmpty {
+            let topHitOffset = browser.topHitIndex
+            let featured = offers.prefix { item in
+                item.offset == topHitOffset
+                    || item.element.kind.panelRank == 0
+                    || (item.offset == 0 && item.element.kind.isCommand)
+            }
+            let afterFeatured = Array(offers.dropFirst(featured.count))
+            let searches = afterFeatured.prefix {
+                $0.element.kind == .search || $0.element.kind == .suggested
+            }
+            let local = Array(afterFeatured.dropFirst(searches.count))
+            rows(Array(featured), inPanel: inPanel, topHitOffset: topHitOffset)
+            if !featured.isEmpty, !searches.isEmpty {
                 sectionHeading("Search suggestions")
             }
-            rows(remaining, inPanel: inPanel)
+            rows(Array(searches), inPanel: inPanel)
             if !local.isEmpty {
-                if !primary.isEmpty { panelDivider.padding(.vertical, 4) }
+                if !featured.isEmpty || !searches.isEmpty { panelDivider.padding(.vertical, 4) }
                 sectionHeading("Tabs, Bookmarks & History")
                 rows(local, inPanel: inPanel)
             }
@@ -343,11 +351,12 @@ struct Omnibox: View {
         var inPanel = false
         var faviconVersion = 0
         var copied = false
+        var isFeatured: Bool? = nil
 
         @State private var hovering = false
         @State private var showsImageCredits = false
 
-        private var featured: Bool { offer.kind.panelRank == 0 }
+        private var featured: Bool { isFeatured ?? (offer.kind.panelRank == 0) }
         private var artworkSize: CGFloat { Omnibox.iconTileSize }
 
         var body: some View {

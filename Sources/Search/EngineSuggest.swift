@@ -2,10 +2,11 @@ import Foundation
 
 /// Settings › General › Suggestions from your search engine (idea 347): the
 /// words your engine thinks you are typing, under the field's own rows.
-/// Off unless turned on, because it means what you type leaves the Mac as
-/// you type it. Never from a private tab, and never for something that
-/// looks like an address, a file, an email or a key: those are sent nowhere,
-/// whatever the switch says.
+/// On by default when unset (Brayan, 7 Dec 2026), respecting an explicit off
+/// choice, because it means what you type leaves the Mac as you type it.
+/// Never from a private tab, and never for something that looks like an
+/// address, a file, an email or a key: those are sent nowhere, whatever the
+/// switch says.
 enum EngineSuggest {
     /// How long typing has to pause before a question goes out.
     static let pause: Duration = .milliseconds(120)

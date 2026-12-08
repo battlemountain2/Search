@@ -102,6 +102,7 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            discardPreload()
             cancelSuggestionEnrichment()
             if let id = activeID, let next = tabs.first(where: { $0.id == id }) {
                 if next.autoMuted { next.setMuted(false, auto: false) }
@@ -459,6 +460,11 @@ final class Browser: NSObject, ObservableObject {
     func destination(for typed: String) -> URL? {
         if let site = siteChip { return site.url(for: typed) }
         if let url = Address.file(from: typed) ?? Address.url(from: typed) { return url }
+        // Check !bangs before user site-shortcut keywords so `!yt cats` always
+        // resolves as a bang while `yt cats` keeps working unchanged.
+        if let (bang, rest) = Bang.match(typed), let url = bang.url(for: rest) {
+            return url
+        }
         if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
            let url = Engine.url(for: rest, template: keyword.template) {
             return url
@@ -510,7 +516,7 @@ final class Browser: NSObject, ObservableObject {
             // the next ⌘T or ⌘K came up in the line instead of over the
             // page, and with the line turned off, nowhere at all (#1374).
             if !editing, inlineEdit { inlineEdit = false }
-            if !editing { editingPeek = false }
+            if !editing { editingPeek = false; discardPreload() }
         }
     }
     /// The field was raised by ⌘L over a peek: it shows the peek's address,
@@ -575,6 +581,7 @@ final class Browser: NSObject, ObservableObject {
             guard siteChip != oldValue else { return }
             // What one place suggested, or was searched for, is no answer
             // for another.
+            discardPreload()
             suggester.stop()
             engineWords = ("", [])
             pastSearches = nil
@@ -590,7 +597,13 @@ final class Browser: NSObject, ObservableObject {
     /// window again — every row, every pin — and the menu bar with it.
     var typed: String {
         get { typing.typed }
-        set { typing.typed = newValue; guess(); warmBlank() }
+        set {
+            // Discard any preloaded top hit the moment typed text changes.
+            if typing.typed != newValue { discardPreload() }
+            typing.typed = newValue
+            guess()
+            warmBlank()
+        }
     }
     let typing = FieldState()
 
@@ -608,16 +621,69 @@ final class Browser: NSObject, ObservableObject {
         get { typing.offers }
         set { if typing.offers != newValue { typing.offers = newValue } }
     }
+    /// Best local destination in `offers` promoted to Top Hit above engine
+    /// suggestions, Safari-style. Explicit bangs and site shortcuts keep search
+    /// first so they are never shadowed by a local page.
+    var topHitIndex: Int? {
+        guard !summoning, siteChip == nil else { return nil }
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Bang.match(trimmed) != nil || Keyword.match(trimmed, in: prefs.keywords) != nil {
+            return nil
+        }
+        return offers.firstIndex {
+            switch $0.kind {
+            case .open, .bookmark, .visited, .known: return true
+            default: return false
+            }
+        }
+    }
+
     var displayOfferIndices: [Int] {
         guard !summoning else { return Array(offers.indices) }
         let rows = offers
+        let topHit = topHitIndex
         let completion = primarySearchCompletion
         func rank(_ index: Int) -> Int {
-            index == 0 && rows[index].kind.isCommand ? -1 : rows[index].kind.panelRank
+            if index == 0, rows[index].kind.isCommand { return -1 }
+            if index == topHit { return 0 }
+            switch rows[index].kind {
+            case .wikipedia, .answer: return 1
+            case .search, .suggested: return 2
+            case .open: return 3
+            case .bookmark: return 4
+            case .visited, .searched, .known: return 5
+            case .elsewhere: return 6
+            case .command: return 7
+            }
         }
         return rows.indices.sorted {
             (rank($0), $0 == completion ? -1 : $0) < (rank($1), $1 == completion ? -1 : $1)
         }
+    }
+
+    /// Removes duplicate rows while preserving the highest-priority row first:
+    /// duplicate row IDs, duplicate search/suggestion queries (case-insensitive),
+    /// and duplicate URLs (by `History.identity`) among non-open place rows.
+    static func dedupeOffers(_ list: [Suggestion]) -> [Suggestion] {
+        var seenIDs = Set<String>()
+        var seenSearchKeys = Set<String>()
+        var seenPlaceURLs = Set<String>()
+        var out: [Suggestion] = []
+        for offer in list {
+            guard seenIDs.insert(offer.id).inserted else { continue }
+            switch offer.kind {
+            case .search, .suggested, .searched:
+                let normalized = offer.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard seenSearchKeys.insert(normalized).inserted else { continue }
+            case .bookmark, .visited, .known, .elsewhere:
+                let identity = History.identity(for: offer.url)
+                guard seenPlaceURLs.insert(identity).inserted else { continue }
+            case .open, .answer, .wikipedia, .command:
+                break
+            }
+            out.append(offer)
+        }
+        return out
     }
 
     var presentedOffers: [(offset: Int, element: Suggestion)] {
@@ -665,7 +731,10 @@ final class Browser: NSObject, ObservableObject {
         set {
             // Walked to, or let go of: the field shows the row again.
             if typing.pickedByTyping { typing.pickedByTyping = false }
-            if typing.picked != newValue { typing.picked = newValue }
+            if typing.picked != newValue {
+                typing.picked = newValue
+                updatePreload()
+            }
         }
     }
     /// Bumped when what was typed isn't an address and can't be searched for.
@@ -682,7 +751,9 @@ final class Browser: NSObject, ObservableObject {
     /// True while the field is a switcher rather than an address bar. ⌘K asks
     /// one question — which of the pages I already have open — and answering it
     /// with somewhere you went last week would be answering a different one.
-    @Published private(set) var summoning = false
+    @Published private(set) var summoning = false {
+        didSet { if summoning { discardPreload() } }
+    }
     /// True between the first ⌘K and letting go of ⌘.
     var cycling = false
 
@@ -5242,6 +5313,9 @@ final class Browser: NSObject, ObservableObject {
     /// Its window closed for good, with others open: every page let go.
     func closeAll() {
         retired = true
+        discardPreload()
+        suggester.stop()
+        cancelSuggestionEnrichment()
         dozing?.invalidate()
         dozing = nil
         pressure?.cancel()
@@ -6002,6 +6076,7 @@ final class Browser: NSObject, ObservableObject {
     /// stays.
     private func putAway() {
         if launching { dismiss(); return }
+        discardPreload()
         summoning = false
         cycling = false
         guard active?.isBlank == false else { return }
@@ -10005,13 +10080,17 @@ final class Browser: NSObject, ObservableObject {
                     }
                     return !keys.contains(offer.key.lowercased())
                 }
+                offers = Browser.dedupeOffers(offers)
                 if let previous, !pickedByTyping {
                     picked = offers.firstIndex { $0.id == previous.id && $0.kind == previous.kind }
                 }
             }
             warmOfferFavicons()
+            updatePreload()
         }
-        // ⌘K asks nobody (see askEngine, at the end).
+        if typed.trimmingCharacters(in: .whitespaces).isEmpty {
+            discardPreload()
+        }
         if summoning || typed.trimmingCharacters(in: .whitespaces).isEmpty {
             suggester.stop()
             engineWords = ("", [])
@@ -10053,7 +10132,7 @@ final class Browser: NSObject, ObservableObject {
             return
         }
         // "red": Reddit's search, a Tab away.
-        let site = prefs.searchesSites && !summoning
+        let site = prefs.searchesSites && !summoning && !Bang.isBangInput(typed)
             ? SiteSearch.match(typed, learnedToo: profileID == Profile.personalID, keywords: prefs.keywords) { [history] in history.visits(to: $0.map(\.host)) }
             : nil
         if siteOffer != site { siteOffer = site }
@@ -10077,8 +10156,9 @@ final class Browser: NSObject, ObservableObject {
         // A row that was picked stops being the right row the moment the
         // question changes.
         picked = nil
-        if launching, prefs.arcTabPopup { offerTabs() }
-        if picked == nil, (!launching || !prefs.arcTabPopup) { addAddressTabOffers() }
+        if launching, prefs.arcTabPopup, Bang.match(typed) == nil { offerTabs() }
+        if picked == nil, (!launching || !prefs.arcTabPopup), Bang.match(typed) == nil { addAddressTabOffers() }
+        offers = Browser.dedupeOffers(offers)
         if prefs.returnTakesTop, picked == nil { pickTop() }
         if picked == nil, !prefs.returnTakesTop { ending = nil }
         if !refreshing {
@@ -10212,7 +10292,7 @@ final class Browser: NSObject, ObservableObject {
             // switch says your engine, so words typed to Reddit never go to
             // Google, nor words typed to Google when DuckDuckGo is yours.
             guard Engine.bareHost(of: prefs.engine.template(custom: prefs.customEngine)) == site.host else { return nil }
-        } else if Keyword.match(typed, in: prefs.keywords) != nil {
+        } else if Bang.isBangInput(typed) || Keyword.match(typed, in: prefs.keywords) != nil {
             return nil
         }
         return EngineSuggest.url(for: words, engine: prefs.engine, custom: prefs.customSuggest,
@@ -10267,33 +10347,38 @@ final class Browser: NSObject, ObservableObject {
             let still = engineWords.words.filter {
                 $0.lowercased().hasPrefix(lower) && $0.lowercased() != lower && !places.contains($0.lowercased())
             }
-            if !still.isEmpty { offers += engineOffers(still) }
+            if !still.isEmpty { offers = Browser.dedupeOffers(offers + engineOffers(still)) }
         }
         suggester.ask(question, words: words) { [weak self] answer in
-            guard let self else { return }
-            // Typed on since, or the field gone: nothing to answer.
-            guard self.typed.trimmingCharacters(in: .whitespacesAndNewlines) == words,
-                  self.fieldShowing, self.engineQuestion(for: self.typed) != nil
-            else { return }
-            let previous = self.picked.flatMap { self.offers.indices.contains($0) ? self.offers[$0] : nil }
-            let local = self.offers.filter { $0.kind != .suggested }
-            self.engineWords = (words, answer)
-            let places = Set(local.filter { $0.kind != .wikipedia }.map { $0.key.lowercased() })
-            let current = self.offers.filter { $0.kind == .suggested || $0.kind == .search }
-            var engines = self.engineOffers(answer.filter { !places.contains($0.lowercased()) })
-                .map { offer in current.first { $0.id == offer.id && $0.url == offer.url } ?? offer }
-            if let previous, previous.kind == .suggested, !engines.contains(where: { $0.id == previous.id }) {
-                engines.append(previous)
-            }
-            self.replaceOffersKeepingPick(local + engines)
-            if self.typing.pickedByTyping, previous?.kind == .search,
-               let index = self.primarySearchCompletion {
-                self.picked = index
-                self.typing.pickedByTyping = true
-            }
-            self.askSuggestionArtwork()
-            self.askForAlternateArtwork()
+            self?.mergeEngineSuggestions(answer, words: words)
         }
+    }
+
+    func mergeEngineSuggestions(_ answer: [String], words: String) {
+        // Typed on since, or the field gone: nothing to answer.
+        guard typed.trimmingCharacters(in: .whitespacesAndNewlines) == words,
+              fieldShowing, engineQuestion(for: typed) != nil
+        else { return }
+        let previous = picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil }
+        let local = offers.filter { $0.kind != .suggested }
+        engineWords = (words, answer)
+        let places = Set(local.filter { $0.kind != .wikipedia }.map { $0.key.lowercased() })
+        let placeURLs = Set(local.filter { $0.kind != .wikipedia && $0.kind != .answer }.map { History.identity(for: $0.url) })
+        let current = offers.filter { $0.kind == .suggested || $0.kind == .search }
+        var engines = engineOffers(answer.filter { !places.contains($0.lowercased()) })
+            .filter { !placeURLs.contains(History.identity(for: $0.url)) }
+            .map { offer in current.first { $0.id == offer.id && $0.url == offer.url } ?? offer }
+        if let previous, previous.kind == .suggested, !engines.contains(where: { $0.id == previous.id }) {
+            engines.append(previous)
+        }
+        replaceOffersKeepingPick(Browser.dedupeOffers(local + engines))
+        if typing.pickedByTyping, previous?.kind == .search,
+           let index = primarySearchCompletion {
+            picked = index
+            typing.pickedByTyping = true
+        }
+        askSuggestionArtwork()
+        askForAlternateArtwork()
     }
 
     private var artworkGeneration: UInt64 = 0
@@ -10322,7 +10407,7 @@ final class Browser: NSObject, ObservableObject {
     private func askSuggestionArtwork() {
         suggestionArtworkTask?.cancel()
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
-              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil else { return }
+              siteChip == nil, !Bang.isBangInput(typed), Keyword.match(typed, in: prefs.keywords) == nil else { return }
         let generation = artworkGeneration
         let query = typed
         let tab = activeID
@@ -10401,7 +10486,7 @@ final class Browser: NSObject, ObservableObject {
 
     private func askLiveCards() {
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
-              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil,
+              siteChip == nil, !Bang.isBangInput(typed), Keyword.match(typed, in: prefs.keywords) == nil,
               let key = LiveCards.questionKey(for: typed),
               let fallback = searchURL(for: typed) else { return }
         let query = typed
@@ -10426,7 +10511,7 @@ final class Browser: NSObject, ObservableObject {
 
     func wikipediaQuestion(for typed: String) -> URL? {
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
-              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil else { return nil }
+              siteChip == nil, !Bang.isBangInput(typed), Keyword.match(typed, in: prefs.keywords) == nil else { return nil }
         return WikipediaPreview.question(for: typed)
     }
 
@@ -10628,30 +10713,39 @@ final class Browser: NSObject, ObservableObject {
         // (idea 417): a bookmark is a place you chose to keep. One place of
         // history stays if it has one, the front door the field completes
         // towards, and a page that is both is one row, the bookmark's.
-        let visited = history.suggestions(for: typed, limit: 3)
+        let isBang = Bang.match(typed) != nil
+        let visited = isBang ? [] : history.suggestions(for: typed, limit: 3)
         var list: [Suggestion] = []
         var seen = Set<String>()
         func add(_ place: Suggestion) {
             if list.count < 3, seen.insert(History.identity(for: place.url)).inserted { list.append(place) }
         }
-        let front = visited.first.map { History.identity(for: $0.url) }
-        let kept = bookmarks.places(for: typed, limit: 3)
-        for place in kept.found {
-            if list.count == 2, let front, !seen.contains(front), History.identity(for: place.url) != front { break }
-            add(place)
-        }
-        visited.forEach(add)
-        // A bookmark found only through a typo: under where you have been.
-        kept.slips.forEach(add)
-        // Tabs open on your other devices (Sync with iCloud), as Safari
-        // shows iCloud Tabs: under your own places, a page here already
-        // being the same row.
-        for page in ICloudSync.shared.offers(for: typed) where seen.insert(History.identity(for: page.url)).inserted {
-            list.append(page)
+        if !isBang {
+            let front = visited.first.map { History.identity(for: $0.url) }
+            let kept = bookmarks.places(for: typed, limit: 3)
+            for place in kept.found {
+                if list.count == 2, let front, !seen.contains(front), History.identity(for: place.url) != front { break }
+                add(place)
+            }
+            visited.forEach(add)
+            // A bookmark found only through a typo: under where you have been.
+            kept.slips.forEach(add)
+            // Tabs open on your other devices (Sync with iCloud), as Safari
+            // shows iCloud Tabs: under your own places, a page here already
+            // being the same row.
+            for page in ICloudSync.shared.offers(for: typed) where seen.insert(History.identity(for: page.url)).inserted {
+                list.append(page)
+            }
         }
         // Last in the list, and only when what was typed cannot be a place.
         if !typed.isEmpty, Address.url(from: typed) == nil {
-            if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
+            if let (bang, rest) = Bang.match(typed),
+               let asked = bang.url(for: rest) {
+                list.append(Suggestion(key: typed, title: bang.name, url: asked, kind: .search))
+                let site = SearchSite(name: bang.name, host: bang.host, template: bang.template)
+                let token = typed.trimmingCharacters(in: .whitespaces).prefix(while: { !$0.isWhitespace })
+                list += searchedOffers(for: rest, on: site, typedBefore: String(token) + " ").prefix(max(0, 3 - list.count))
+            } else if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
                let asked = Engine.url(for: rest, template: keyword.template) {
                 list.append(Suggestion(key: typed, title: keyword.name, url: asked, kind: .search))
                 // A shortcut is a site put in the field, typed out: what you
@@ -10721,6 +10815,209 @@ final class Browser: NSObject, ObservableObject {
             // "naruto+vs" and "naruto%20vs" are two pages but one search.
             guard seen.insert(site.template + " " + words.lowercased()).inserted else { return nil }
             return Suggestion(key: words, title: site.name, url: place.url, kind: .searched)
+        }
+    }
+
+    // MARK: - top hit preloading
+
+    private struct PreloadHit {
+        let url: URL
+        let typed: String
+        var tab: Tab?
+    }
+
+    private var preloadedHit: PreloadHit?
+    private var preloadTask: Task<Void, Never>?
+
+    var preloadedURL: URL? { preloadedHit?.url }
+
+    var preloadedTab: Tab? { preloadedHit?.tab }
+
+    func isPreload(_ webView: WKWebView) -> Bool {
+        preloadedHit?.tab?.built === webView
+    }
+
+    func testAttachPreload(_ tab: Tab, for url: URL, typed: String) {
+        guard Store.testing else { return }
+        tab.delegate = self
+        tab.setMuted(true, auto: true)
+        preloadedHit = PreloadHit(url: url, typed: typed, tab: tab)
+    }
+
+    func discardPreload() {
+        preloadTask?.cancel()
+        preloadTask = nil
+        if let tab = preloadedHit?.tab {
+            tab.close()
+        }
+        preloadedHit = nil
+    }
+
+    /// Computes the single destination that pressing Return would open right now,
+    /// only when it is safe to preload (never in private tabs, never raw/secret
+    /// URLs, and only when the user has not picked a different row).
+    func preloadCandidate() -> URL? {
+        guard fieldShowing, !summoning, active?.shy != true, !privateWindow else { return nil }
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if picked != nil, !typing.pickedByTyping { return nil }
+        if offers.first?.kind.isCommand == true { return nil }
+        if picked == nil, ending == nil, siteChip == nil, Address.otherApp(from: typed) != nil {
+            return nil
+        }
+        if let picked, typing.pickedByTyping, offers.indices.contains(picked) {
+            let offer = offers[picked]
+            guard offer.tab == nil, offer.kind.isPlace, offer.kind != .elsewhere, offer.kind != .searched else {
+                return nil
+            }
+            return TopHitPreload.isPlainDestination(offer.url) ? offer.url : nil
+        }
+        if ending != nil, let completedURL = Address.url(from: completed) {
+            let id = History.identity(for: completedURL)
+            let isLocalPlace = offers.contains {
+                ($0.kind == .bookmark || $0.kind == .visited || $0.kind == .known)
+                    && History.identity(for: $0.url) == id
+            }
+            guard isLocalPlace, TopHitPreload.isPlainDestination(completedURL) else { return nil }
+            return completedURL
+        }
+        if let site = siteChip {
+            guard let url = site.url(for: trimmed), TopHitPreload.isSafeSearch(url, query: trimmed) else { return nil }
+            return url
+        }
+        if Address.file(from: trimmed) != nil { return nil }
+        if let typedURL = Address.url(from: trimmed) {
+            let id = History.identity(for: typedURL)
+            let isPlainLocal = offers.contains {
+                ($0.kind == .bookmark || $0.kind == .visited || $0.kind == .known)
+                    && History.identity(for: $0.url) == id
+            }
+            guard isPlainLocal, TopHitPreload.isPlainDestination(typedURL) else { return nil }
+            return typedURL
+        }
+        if let (bang, rest) = Bang.match(trimmed) {
+            guard let url = bang.url(for: rest), TopHitPreload.isSafeSearch(url, query: rest) else { return nil }
+            return url
+        }
+        if let (keyword, rest) = Keyword.match(trimmed, in: prefs.keywords) {
+            guard let url = Engine.url(for: rest, template: keyword.template),
+                  TopHitPreload.isSafeSearch(url, query: rest) else { return nil }
+            return url
+        }
+        if let url = searchURL(for: trimmed), TopHitPreload.isSafeSearch(url, query: trimmed) {
+            return url
+        }
+        return nil
+    }
+
+    private func updatePreload() {
+        guard let url = preloadCandidate() else {
+            discardPreload()
+            return
+        }
+        if let current = preloadedHit, current.url == url, current.typed == typed {
+            return
+        }
+        discardPreload()
+        let snapshot = typed
+        preloadedHit = PreloadHit(url: url, typed: snapshot, tab: nil)
+        // Avoid spawning WebContent network requests during offline/headless XCTest runs.
+        guard !Store.testing else { return }
+        preloadTask = Task { [weak self] in
+            try? await Task.sleep(for: TopHitPreload.pause)
+            guard !Task.isCancelled, let self,
+                  let current = self.preloadedHit, current.url == url, current.typed == snapshot,
+                  self.fieldShowing, !self.summoning, self.active?.shy != true, !self.privateWindow
+            else { return }
+            let preloadTab = Tab(configuration: Web.configuration(space: self.spaceID))
+            preloadTab.delegate = self
+            preloadTab.setMuted(true, auto: true)
+            self.preloadedHit?.tab = preloadTab
+            preloadTab.go(to: url)
+        }
+    }
+
+    private func takePreloadedTab(for url: URL) -> Tab? {
+        preloadTask?.cancel()
+        preloadTask = nil
+        guard let current = preloadedHit else { return nil }
+        preloadedHit = nil
+        guard History.identity(for: current.url) == History.identity(for: url),
+              let tab = current.tab
+        else {
+            current.tab?.close()
+            return nil
+        }
+        return tab
+    }
+
+    private func adoptPreloadedTab(_ preload: Tab, url: URL, fromSwitcher: Bool, aside: Bool, front: Bool) -> Tab? {
+        if launching || fromSwitcher, !aside {
+            let into = launching && prefs.usesTabGroups && !preload.shy && !preload.bench
+                ? launchGroup.flatMap { id in tabGroups.firstIndex { $0.id == id } } : nil
+            if let into {
+                preload.groupID = tabGroups[into].id
+                tabGroups[into].collapsed = false
+            }
+            let apart = prefs.usesTabGroups && active.map { group(of: $0) != nil } == true
+            tabs.insert(preload, at: into.map { endOfGroup(tabGroups[$0].id, in: tabs) }
+                ?? (apart ? placeForFront() : placeForNew()))
+            prepare(preload)
+            leaving()
+            activeID = preload.id
+            finishAdoptedPreload(preload)
+            return preload
+        }
+        if aside {
+            tabs.insert(preload, at: placeForNew())
+            prepare(preload)
+            if front {
+                leaving()
+                activeID = preload.id
+            } else {
+                openedBehindLast = preload.id
+                preload.setMuted(false, auto: false)
+            }
+            finishAdoptedPreload(preload)
+            return preload
+        }
+        if !(editingPeek && peekInFront), let tab = active ?? tabs.first, tab.isBlank,
+           let index = tabs.firstIndex(where: { $0.id == tab.id }) {
+            preload.opener = tab.opener
+            preload.popup = tab.popup
+            preload.pin = tab.pin
+            preload.listed = tab.listed
+            preload.pinID = tab.pinID
+            preload.home = tab.home
+            preload.everywhere = tab.everywhere
+            preload.name = tab.name
+            preload.pinTitle = tab.pinTitle
+            preload.groupID = tab.groupID
+            prepare(preload)
+            let wasActive = activeID == tab.id
+            replaceSplitMember(tab.id, with: preload.id)
+            tabs[index] = preload
+            if wasActive {
+                activeID = preload.id
+            } else {
+                preload.setMuted(false, auto: false)
+            }
+            tab.close()
+            rememberSession()
+            finishAdoptedPreload(preload)
+            return preload
+        }
+        preload.close()
+        return nil
+    }
+
+    private func finishAdoptedPreload(_ preload: Tab) {
+        guard preload.built != nil, !preload.loading, preload.committed != nil, let landed = preload.address else { return }
+        preload.applyRememberedZoom()
+        duskLook(preload)
+        Favicons.shared.fetch(for: preload)
+        if !preload.shy, !preload.bench {
+            history(of: preload).record(landed, title: preload.title)
         }
     }
 
@@ -10827,6 +11124,7 @@ final class Browser: NSObject, ObservableObject {
     /// same question but must not share an answer: a list that appears under a
     /// resting cursor would otherwise rewrite the field before you had moved.
     func take(_ offer: Suggestion) {
+        discardPreload()
         if offer.kind == .answer, offer.answerMeta?.opensURL != true {
             let board = NSPasteboard.general
             board.clearContents()
@@ -10953,6 +11251,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func dismiss() {
+        discardPreload()
         cancelSuggestionEnrichment()
         summoning = false
         cycling = false
@@ -11004,6 +11303,7 @@ final class Browser: NSObject, ObservableObject {
             refusals += 1
             return true
         }
+        discardPreload()
         summoning = false
         siteChip = nil
         picked = nil
@@ -11035,6 +11335,7 @@ final class Browser: NSObject, ObservableObject {
            !(aside && offers[picked].switchesToTab),
            let id = offers[picked].tab,
            let tab = tabs.first(where: { $0.id == id }) {
+            discardPreload()
             summoning = false
             // From the empty page of a pair: that tab comes into the pair.
             if !offers[picked].switchesToTab, let blank = active, blank.isBlank, split(for: blank) != nil, !aside,
@@ -11071,6 +11372,7 @@ final class Browser: NSObject, ObservableObject {
         // Return goes where it always went.
         let chosen = (picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil }) ?? offers.first
         if case .command(let command) = chosen?.kind {
+            discardPreload()
             command.run(on: self)
             editing = false
             typed = ""
@@ -11081,6 +11383,7 @@ final class Browser: NSObject, ObservableObject {
         // vnc://, ssh://, an app's own link: typed for the app that opens
         // it, as Safari does (#1473), not searched for.
         if picked == nil, ending == nil, siteChip == nil, let url = Address.otherApp(from: typed) {
+            discardPreload()
             if Store.testing { Browser.handedOff.append("\(url.scheme ?? ""): typed") } else { NSWorkspace.shared.open(url) }
             editing = false
             typed = ""
@@ -11102,6 +11405,7 @@ final class Browser: NSObject, ObservableObject {
         }
         // search://settings and the rest: the page's own tab, one of each.
         if let page = InternalPage(url: url) {
+            discardPreload()
             show(page)
             picked = nil
             return
@@ -11128,7 +11432,11 @@ final class Browser: NSObject, ObservableObject {
 
     private func goFromField(to url: URL, fromSwitcher: Bool, aside: Bool, front: Bool, typedAddress: Bool, guessed: Bool = false) {
         var going: Tab?
-        if launching || fromSwitcher, !aside {
+        if let preload = takePreloadedTab(for: url),
+           !(editingPeek && peekInFront),
+           let adopted = adoptPreloadedTab(preload, url: url, fromSwitcher: fromSwitcher, aside: aside, front: front) {
+            going = adopted
+        } else if launching || fromSwitcher, !aside {
             // The floating new tab: what was typed gets a tab of its own, and
             // the page the field was raised over stays as it was. The same for
             // ⌘K, whose field looks no different.
@@ -11147,6 +11455,7 @@ final class Browser: NSObject, ObservableObject {
         }
         if typedAddress, let going { typedTo[going.id] = (url, Date()) }
         if guessed, let going { going.dnsRetry.typedGuess(url) }
+        discardPreload()
         editing = false
         typed = ""
     }
@@ -11341,6 +11650,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         _ action: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        if isPreload(webView),
+           action.shouldPerformDownload
+           || (action.targetFrame?.isMainFrame == true && !["http", "https", "about"].contains(action.request.url?.scheme?.lowercased() ?? "")) {
+            decisionHandler(.cancel)
+            return
+        }
         // A coding agent's tab stays on the web: no file to download, none of
         // Search's own pages, no file:// and no link handed to another app,
         // whoever asked — the agent, the page, or a link it clicked.
@@ -12053,6 +12368,15 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
             decisionHandler(.allow)
             return
         }
+        if isPreload(webView) {
+            let isAttachment = (response.response as? HTTPURLResponse)?
+                .value(forHTTPHeaderField: "Content-Disposition")?
+                .trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") == true
+            if !response.canShowMIMEType || isAttachment {
+                decisionHandler(.cancel)
+                return
+            }
+        }
         // A server that says "attachment" means a file to keep, even one
         // WebKit could show. Gmail's download button loads the attachment
         // into a hidden frame and counts on exactly that: a PDF shown there
@@ -12306,6 +12630,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// sits in: allowing the bubble must not give the site the camera.
     func askedForCapture(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo, type: WKMediaCaptureType,
                          decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        // A preloading page has never been shown to the user: never auto-grant
+        // remembered permissions or pop a capture prompt over the active tab.
+        if isPreload(webView) { return decisionHandler(.deny) }
         // A coding agent's tab never sees or hears you, whatever a site was
         // allowed before: a grant you gave the site was given to you.
         if tab(for: webView)?.agent == true { return decisionHandler(.deny) }
@@ -12387,6 +12714,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                  completionHandler: @escaping (WKPermissionDecision) -> Void) {
         let kind: CaptureChoices.Kind? = name == "camera" ? .camera : name == "microphone" ? .microphone : nil
         guard let kind, !origin.host.isEmpty, !Browser.extensionScheme(origin.protocol),
+              !isPreload(webView),
               tab(for: webView)?.agent != true,
               webView.configuration.websiteDataStore.isPersistent, !(popupTab(for: webView)?.shy ?? false)
         else { return completionHandler(.prompt) }
@@ -12616,6 +12944,10 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// reload to fetch, because there is no longer an address to fetch.
     func webViewDidClose(_ webView: WKWebView) {
         guard let tab = tab(for: webView) else {
+            if isPreload(webView) {
+                discardPreload()
+                return
+            }
             // A small window's page, in no row: its window goes, as a pop-up
             // window's does, and closing it closes the page, so its opener
             // sees it closed (#1145). Left alone, the window stayed on the
@@ -12656,6 +12988,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if websitePopup { cancelCapture() }
         popupTab(for: webView)?.popupGesture.clear()
         guard let tab = tab(for: webView) else {
+            if let preload = preloadedHit?.tab, preload.built === webView {
+                preload.didCommit()
+                preload.applyRememberedZoom()
+                return
+            }
             // A page that arrived in a tab of another space, a link's still
             // loading as you went there: the tab's page is this one all the
             // same. Left without its address, its first download later took
