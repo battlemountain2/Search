@@ -17,7 +17,7 @@ struct ZenTopBar: View {
     @State private var showSiteCard = false
     @State private var capsuleFrame: CGRect = .zero
     @State private var inlineClicks: Any?
-    @State private var navWidth: CGFloat = 76
+    @State private var navWidth: CGFloat = 82
     @State private var extWidth: CGFloat = 76
 
     private var isIntegrated: Bool {
@@ -298,6 +298,7 @@ struct ZenTopBar: View {
                         .font(.system(size: 9.5, weight: .semibold))
                         .foregroundStyle(Palette.muted)
                         .frame(width: 15, height: 15)
+                        .help("Search or enter an address (⌘L)")
                 }
 
                 if tab.burner {
