@@ -613,16 +613,69 @@ final class Browser: NSObject, ObservableObject {
         get { typing.offers }
         set { if typing.offers != newValue { typing.offers = newValue } }
     }
+    /// Best local destination in `offers` promoted to Top Hit above engine
+    /// suggestions, Safari-style. Explicit bangs and site shortcuts keep search
+    /// first so they are never shadowed by a local page.
+    var topHitIndex: Int? {
+        guard !summoning, siteChip == nil else { return nil }
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        if Bang.match(trimmed) != nil || Keyword.match(trimmed, in: prefs.keywords) != nil {
+            return nil
+        }
+        return offers.firstIndex {
+            switch $0.kind {
+            case .open, .bookmark, .visited, .known: return true
+            default: return false
+            }
+        }
+    }
+
     var displayOfferIndices: [Int] {
         guard !summoning else { return Array(offers.indices) }
         let rows = offers
+        let topHit = topHitIndex
         let completion = primarySearchCompletion
         func rank(_ index: Int) -> Int {
-            index == 0 && rows[index].kind.isCommand ? -1 : rows[index].kind.panelRank
+            if index == 0, rows[index].kind.isCommand { return -1 }
+            if index == topHit { return 0 }
+            switch rows[index].kind {
+            case .wikipedia, .answer: return 1
+            case .search, .suggested: return 2
+            case .open: return 3
+            case .bookmark: return 4
+            case .visited, .searched, .known: return 5
+            case .elsewhere: return 6
+            case .command: return 7
+            }
         }
         return rows.indices.sorted {
             (rank($0), $0 == completion ? -1 : $0) < (rank($1), $1 == completion ? -1 : $1)
         }
+    }
+
+    /// Removes duplicate rows while preserving the highest-priority row first:
+    /// duplicate row IDs, duplicate search/suggestion queries (case-insensitive),
+    /// and duplicate URLs (by `History.identity`) among local place rows.
+    static func dedupeOffers(_ list: [Suggestion]) -> [Suggestion] {
+        var seenIDs = Set<String>()
+        var seenSearchKeys = Set<String>()
+        var seenPlaceURLs = Set<String>()
+        var out: [Suggestion] = []
+        for offer in list {
+            guard seenIDs.insert(offer.id).inserted else { continue }
+            switch offer.kind {
+            case .search, .suggested, .searched:
+                let normalized = offer.key.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                guard seenSearchKeys.insert(normalized).inserted else { continue }
+            case .open, .bookmark, .visited, .known, .elsewhere:
+                let identity = History.identity(for: offer.url)
+                guard seenPlaceURLs.insert(identity).inserted else { continue }
+            case .answer, .wikipedia, .command:
+                break
+            }
+            out.append(offer)
+        }
+        return out
     }
 
     var presentedOffers: [(offset: Int, element: Suggestion)] {
@@ -5247,6 +5300,8 @@ final class Browser: NSObject, ObservableObject {
     /// Its window closed for good, with others open: every page let go.
     func closeAll() {
         retired = true
+        suggester.stop()
+        cancelSuggestionEnrichment()
         dozing?.invalidate()
         dozing = nil
         pressure?.cancel()
@@ -10010,6 +10065,7 @@ final class Browser: NSObject, ObservableObject {
                     }
                     return !keys.contains(offer.key.lowercased())
                 }
+                offers = Browser.dedupeOffers(offers)
                 if let previous, !pickedByTyping {
                     picked = offers.firstIndex { $0.id == previous.id && $0.kind == previous.kind }
                 }
@@ -10084,6 +10140,7 @@ final class Browser: NSObject, ObservableObject {
         picked = nil
         if launching, prefs.arcTabPopup, Bang.match(typed) == nil { offerTabs() }
         if picked == nil, (!launching || !prefs.arcTabPopup), Bang.match(typed) == nil { addAddressTabOffers() }
+        offers = Browser.dedupeOffers(offers)
         if prefs.returnTakesTop, picked == nil { pickTop() }
         if picked == nil, !prefs.returnTakesTop { ending = nil }
         if !refreshing {
@@ -10272,33 +10329,38 @@ final class Browser: NSObject, ObservableObject {
             let still = engineWords.words.filter {
                 $0.lowercased().hasPrefix(lower) && $0.lowercased() != lower && !places.contains($0.lowercased())
             }
-            if !still.isEmpty { offers += engineOffers(still) }
+            if !still.isEmpty { offers = Browser.dedupeOffers(offers + engineOffers(still)) }
         }
         suggester.ask(question, words: words) { [weak self] answer in
-            guard let self else { return }
-            // Typed on since, or the field gone: nothing to answer.
-            guard self.typed.trimmingCharacters(in: .whitespacesAndNewlines) == words,
-                  self.fieldShowing, self.engineQuestion(for: self.typed) != nil
-            else { return }
-            let previous = self.picked.flatMap { self.offers.indices.contains($0) ? self.offers[$0] : nil }
-            let local = self.offers.filter { $0.kind != .suggested }
-            self.engineWords = (words, answer)
-            let places = Set(local.filter { $0.kind != .wikipedia }.map { $0.key.lowercased() })
-            let current = self.offers.filter { $0.kind == .suggested || $0.kind == .search }
-            var engines = self.engineOffers(answer.filter { !places.contains($0.lowercased()) })
-                .map { offer in current.first { $0.id == offer.id && $0.url == offer.url } ?? offer }
-            if let previous, previous.kind == .suggested, !engines.contains(where: { $0.id == previous.id }) {
-                engines.append(previous)
-            }
-            self.replaceOffersKeepingPick(local + engines)
-            if self.typing.pickedByTyping, previous?.kind == .search,
-               let index = self.primarySearchCompletion {
-                self.picked = index
-                self.typing.pickedByTyping = true
-            }
-            self.askSuggestionArtwork()
-            self.askForAlternateArtwork()
+            self?.mergeEngineSuggestions(answer, words: words)
         }
+    }
+
+    func mergeEngineSuggestions(_ answer: [String], words: String) {
+        // Typed on since, or the field gone: nothing to answer.
+        guard typed.trimmingCharacters(in: .whitespacesAndNewlines) == words,
+              fieldShowing, engineQuestion(for: typed) != nil
+        else { return }
+        let previous = picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil }
+        let local = offers.filter { $0.kind != .suggested }
+        engineWords = (words, answer)
+        let places = Set(local.filter { $0.kind != .wikipedia }.map { $0.key.lowercased() })
+        let placeURLs = Set(local.filter { $0.kind != .wikipedia && $0.kind != .answer }.map { History.identity(for: $0.url) })
+        let current = offers.filter { $0.kind == .suggested || $0.kind == .search }
+        var engines = engineOffers(answer.filter { !places.contains($0.lowercased()) })
+            .filter { !placeURLs.contains(History.identity(for: $0.url)) }
+            .map { offer in current.first { $0.id == offer.id && $0.url == offer.url } ?? offer }
+        if let previous, previous.kind == .suggested, !engines.contains(where: { $0.id == previous.id }) {
+            engines.append(previous)
+        }
+        replaceOffersKeepingPick(Browser.dedupeOffers(local + engines))
+        if typing.pickedByTyping, previous?.kind == .search,
+           let index = primarySearchCompletion {
+            picked = index
+            typing.pickedByTyping = true
+        }
+        askSuggestionArtwork()
+        askForAlternateArtwork()
     }
 
     private var artworkGeneration: UInt64 = 0

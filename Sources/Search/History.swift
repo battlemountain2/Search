@@ -49,7 +49,7 @@ struct Suggestion: Identifiable, Equatable {
         var isCommand: Bool { if case .command = self { return true }; return false }
         var isLocalResult: Bool {
             switch self {
-            case .open, .bookmark, .visited, .searched, .elsewhere: return true
+            case .open, .bookmark, .visited, .searched, .elsewhere, .known: return true
             default: return false
             }
         }
