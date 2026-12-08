@@ -120,7 +120,7 @@ enum SyncSettings {
     /// chosen, the new default is not a choice: it must not be stamped as an
     /// edit and win over a value another Mac chose. Until chosen here, such a
     /// setting reads as what the Macs last agreed (`agreed`), and is taken.
-    static let defaultChanged: Set<String> = ["glyph"]
+    static let defaultChanged: Set<String> = ["glyph", "search.suggest"]
 
     @MainActor static func items(_ prefs: Preferences, agreed: [String: String] = [:],
                                  store: UserDefaults = Store.settings) -> [String: String] {
