@@ -11,6 +11,7 @@ import WebKit
 final class FilterLists: ObservableObject {
     static let shared = FilterLists()
     private static let attemptsKey = "shield.filterListAttempts"
+    private static let failureBackoff: TimeInterval = 5 * 60
 
     @Published private(set) var enabledStates: [ShieldListKind: Bool]
     @Published private(set) var ruleCount = 0
@@ -34,6 +35,7 @@ final class FilterLists: ObservableObject {
     private var failedKinds: Set<ShieldListKind> = []
     private var started = false
     private var compilation: Task<Void, Never>?
+    private var pendingInput: ShieldLists.CachedInput?
     private var installed: [String: WKContentRuleList] = [:]
     private var activeFingerprint: String?
     private var revision = 0
@@ -93,6 +95,7 @@ final class FilterLists: ObservableObject {
     }
 
     func stop() {
+        started = false
         revision += 1
         nextRefresh?.cancel()
         nextRefresh = nil
@@ -100,6 +103,7 @@ final class FilterLists: ObservableObject {
         refresh = nil
         compilation?.cancel()
         compilation = nil
+        pendingInput = nil
         refreshing = false
         compiling = false
         forceRefresh = false
@@ -185,19 +189,22 @@ final class FilterLists: ObservableObject {
                     : enabledKinds.filter { isDue($0, cutoff: currentCutoff) }
                 guard !due.isEmpty else { break }
 
-                for kind in due {
-                    sessionAttempts[kind] = currentNow
-                }
                 let outcome = await ShieldLists.fetchKinds(due, in: cache, fetch: fetch)
                 guard !Task.isCancelled else { return }
 
                 let finishedAt = Date().timeIntervalSince1970
                 for kind in outcome.succeeded {
                     attempts[kind.rawValue] = finishedAt
+                    sessionAttempts[kind] = finishedAt
                     failedKinds.remove(kind)
                 }
-                for kind in outcome.failed where isEnabled(kind) {
-                    failedKinds.insert(kind)
+                // Backdate failed session attempts so failed fetches retry after failureBackoff instead of waiting 24h.
+                let failedAttempt = finishedAt - ShieldLists.refreshInterval + Self.failureBackoff
+                for kind in outcome.failed {
+                    sessionAttempts[kind] = failedAttempt
+                    if isEnabled(kind) {
+                        failedKinds.insert(kind)
+                    }
                 }
                 if !outcome.succeeded.isEmpty {
                     settings.set(attempts, forKey: Self.attemptsKey)
@@ -290,6 +297,7 @@ final class FilterLists: ObservableObject {
 
     private func compile(initialInput: ShieldLists.CachedInput? = nil) {
         revision += 1
+        pendingInput = initialInput
         guard compilation == nil else { return }
         compilation = Task {
             defer {
@@ -297,11 +305,11 @@ final class FilterLists: ObservableObject {
                 compiling = false
                 shield.setRestoringFilterLists(false)
             }
-            var pendingInput = initialInput
             prepare: while !Task.isCancelled {
                 let current = revision
                 let kinds = enabledKinds
                 if kinds.isEmpty {
+                    pendingInput = nil
                     await clearInstalled()
                     if current == revision { break }
                     continue
