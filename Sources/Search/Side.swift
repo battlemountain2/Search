@@ -3158,7 +3158,28 @@ private struct SideRow: View, Equatable {
 
     private func hover(_ over: Bool) {
         hovering = over
-        if interactive, !editing, tab.pin != nil || prefs.tabPreviews { PinPreview.hover(over, tab: tab, in: browser) }
+        hoverTask?.cancel()
+        guard interactive, !editing, !tab.isBlank else {
+            showingHovercard = false
+            return
+        }
+        if over {
+            let task = DispatchWorkItem {
+                if hovering {
+                    showingHovercard = true
+                }
+            }
+            hoverTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.38, execute: task)
+        } else {
+            let task = DispatchWorkItem {
+                if !hovering && !isHoveringCard {
+                    showingHovercard = false
+                }
+            }
+            hoverTask = task
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25, execute: task)
+        }
     }
 
     @ViewBuilder
