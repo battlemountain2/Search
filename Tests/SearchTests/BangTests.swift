@@ -124,10 +124,10 @@ final class BangTests: XCTestCase {
         XCTAssertNotNil(browser.engineQuestion(for: "!yt cats"))
     }
 
-    func testBangPlaceOffersSkipUnrelatedLocalTopHitsAndSiteOffer() {
+    func testBangPlaceOffersSkipUnrelatedLocalTopHitsAndSiteOffer() throws {
         _ = NSApplication.shared
         let browser = Browser(record: WindowRecord())
-        let page = URL(string: "https://notes.example/gh-swift")!
+        let page = try XCTUnwrap(URL(string: "https://notes.example/gh-swift"))
         browser.history.record(page, title: "!gh swift guide")
         defer {
             browser.history.forget(History.identity(for: page))
