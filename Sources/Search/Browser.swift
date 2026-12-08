@@ -459,6 +459,11 @@ final class Browser: NSObject, ObservableObject {
     func destination(for typed: String) -> URL? {
         if let site = siteChip { return site.url(for: typed) }
         if let url = Address.file(from: typed) ?? Address.url(from: typed) { return url }
+        // Check !bangs before user site-shortcut keywords so `!yt cats` always
+        // resolves as a bang while `yt cats` keeps working unchanged.
+        if let (bang, rest) = Bang.match(typed), let url = bang.url(for: rest) {
+            return url
+        }
         if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
            let url = Engine.url(for: rest, template: keyword.template) {
             return url
@@ -10053,7 +10058,7 @@ final class Browser: NSObject, ObservableObject {
             return
         }
         // "red": Reddit's search, a Tab away.
-        let site = prefs.searchesSites && !summoning
+        let site = prefs.searchesSites && !summoning && !Bang.isBangInput(typed)
             ? SiteSearch.match(typed, learnedToo: profileID == Profile.personalID, keywords: prefs.keywords) { [history] in history.visits(to: $0.map(\.host)) }
             : nil
         if siteOffer != site { siteOffer = site }
@@ -10077,8 +10082,8 @@ final class Browser: NSObject, ObservableObject {
         // A row that was picked stops being the right row the moment the
         // question changes.
         picked = nil
-        if launching, prefs.arcTabPopup { offerTabs() }
-        if picked == nil, (!launching || !prefs.arcTabPopup) { addAddressTabOffers() }
+        if launching, prefs.arcTabPopup, Bang.match(typed) == nil { offerTabs() }
+        if picked == nil, (!launching || !prefs.arcTabPopup), Bang.match(typed) == nil { addAddressTabOffers() }
         if prefs.returnTakesTop, picked == nil { pickTop() }
         if picked == nil, !prefs.returnTakesTop { ending = nil }
         if !refreshing {
@@ -10212,7 +10217,7 @@ final class Browser: NSObject, ObservableObject {
             // switch says your engine, so words typed to Reddit never go to
             // Google, nor words typed to Google when DuckDuckGo is yours.
             guard Engine.bareHost(of: prefs.engine.template(custom: prefs.customEngine)) == site.host else { return nil }
-        } else if Keyword.match(typed, in: prefs.keywords) != nil {
+        } else if Bang.isBangInput(typed) || Keyword.match(typed, in: prefs.keywords) != nil {
             return nil
         }
         return EngineSuggest.url(for: words, engine: prefs.engine, custom: prefs.customSuggest,
@@ -10322,7 +10327,7 @@ final class Browser: NSObject, ObservableObject {
     private func askSuggestionArtwork() {
         suggestionArtworkTask?.cancel()
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
-              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil else { return }
+              siteChip == nil, !Bang.isBangInput(typed), Keyword.match(typed, in: prefs.keywords) == nil else { return }
         let generation = artworkGeneration
         let query = typed
         let tab = activeID
@@ -10401,7 +10406,7 @@ final class Browser: NSObject, ObservableObject {
 
     private func askLiveCards() {
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
-              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil,
+              siteChip == nil, !Bang.isBangInput(typed), Keyword.match(typed, in: prefs.keywords) == nil,
               let key = LiveCards.questionKey(for: typed),
               let fallback = searchURL(for: typed) else { return }
         let query = typed
@@ -10426,7 +10431,7 @@ final class Browser: NSObject, ObservableObject {
 
     func wikipediaQuestion(for typed: String) -> URL? {
         guard prefs.wikipediaPreviews, fieldShowing, active?.shy != true, !summoning,
-              siteChip == nil, Keyword.match(typed, in: prefs.keywords) == nil else { return nil }
+              siteChip == nil, !Bang.isBangInput(typed), Keyword.match(typed, in: prefs.keywords) == nil else { return nil }
         return WikipediaPreview.question(for: typed)
     }
 
@@ -10628,30 +10633,39 @@ final class Browser: NSObject, ObservableObject {
         // (idea 417): a bookmark is a place you chose to keep. One place of
         // history stays if it has one, the front door the field completes
         // towards, and a page that is both is one row, the bookmark's.
-        let visited = history.suggestions(for: typed, limit: 3)
+        let isBang = Bang.match(typed) != nil
+        let visited = isBang ? [] : history.suggestions(for: typed, limit: 3)
         var list: [Suggestion] = []
         var seen = Set<String>()
         func add(_ place: Suggestion) {
             if list.count < 3, seen.insert(History.identity(for: place.url)).inserted { list.append(place) }
         }
-        let front = visited.first.map { History.identity(for: $0.url) }
-        let kept = bookmarks.places(for: typed, limit: 3)
-        for place in kept.found {
-            if list.count == 2, let front, !seen.contains(front), History.identity(for: place.url) != front { break }
-            add(place)
-        }
-        visited.forEach(add)
-        // A bookmark found only through a typo: under where you have been.
-        kept.slips.forEach(add)
-        // Tabs open on your other devices (Sync with iCloud), as Safari
-        // shows iCloud Tabs: under your own places, a page here already
-        // being the same row.
-        for page in ICloudSync.shared.offers(for: typed) where seen.insert(History.identity(for: page.url)).inserted {
-            list.append(page)
+        if !isBang {
+            let front = visited.first.map { History.identity(for: $0.url) }
+            let kept = bookmarks.places(for: typed, limit: 3)
+            for place in kept.found {
+                if list.count == 2, let front, !seen.contains(front), History.identity(for: place.url) != front { break }
+                add(place)
+            }
+            visited.forEach(add)
+            // A bookmark found only through a typo: under where you have been.
+            kept.slips.forEach(add)
+            // Tabs open on your other devices (Sync with iCloud), as Safari
+            // shows iCloud Tabs: under your own places, a page here already
+            // being the same row.
+            for page in ICloudSync.shared.offers(for: typed) where seen.insert(History.identity(for: page.url)).inserted {
+                list.append(page)
+            }
         }
         // Last in the list, and only when what was typed cannot be a place.
         if !typed.isEmpty, Address.url(from: typed) == nil {
-            if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
+            if let (bang, rest) = Bang.match(typed),
+               let asked = bang.url(for: rest) {
+                list.append(Suggestion(key: typed, title: bang.name, url: asked, kind: .search))
+                let site = SearchSite(name: bang.name, host: bang.host, template: bang.template)
+                let token = typed.trimmingCharacters(in: .whitespaces).prefix(while: { !$0.isWhitespace })
+                list += searchedOffers(for: rest, on: site, typedBefore: String(token) + " ")
+            } else if let (keyword, rest) = Keyword.match(typed, in: prefs.keywords),
                let asked = Engine.url(for: rest, template: keyword.template) {
                 list.append(Suggestion(key: typed, title: keyword.name, url: asked, kind: .search))
                 // A shortcut is a site put in the field, typed out: what you
