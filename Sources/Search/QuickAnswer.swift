@@ -2,8 +2,8 @@ import CoreServices
 import Foundation
 
 /// Offline, keyless instant answers for arithmetic, percentages, exact unit
-/// conversions, timezones, date differences, CSS hex colors, and macOS
-/// Dictionary definitions typed in the address field.
+/// conversions, timezones, date differences, CSS hex colors, coordinates,
+/// EPSG codes, and macOS Dictionary definitions typed in the address field.
 enum QuickAnswer {
     enum Kind: Equatable {
         case math
@@ -12,6 +12,8 @@ enum QuickAnswer {
         case time
         case date
         case color
+        case coordinate
+        case epsg
     }
 
     struct Swatch: Equatable {
@@ -34,12 +36,14 @@ enum QuickAnswer {
         let detail: String
         let kind: Kind
         let swatch: Swatch?
+        let url: URL?
 
-        init(answer: String, detail: String, kind: Kind, swatch: Swatch? = nil) {
+        init(answer: String, detail: String, kind: Kind, swatch: Swatch? = nil, url: URL? = nil) {
             self.answer = answer
             self.detail = detail
             self.kind = kind
             self.swatch = swatch
+            self.url = url
         }
 
         var meta: Meta {
@@ -56,6 +60,10 @@ enum QuickAnswer {
                 return Meta(symbolName: "calendar", sourceLabel: "Calendar", swatch: nil, multiline: false)
             case .color:
                 return Meta(symbolName: "paintpalette", sourceLabel: "Color", swatch: swatch, multiline: false)
+            case .coordinate:
+                return Meta(symbolName: "mappin.and.ellipse", sourceLabel: "OpenStreetMap", swatch: nil, multiline: false, opensURL: url != nil)
+            case .epsg:
+                return Meta(symbolName: "globe", sourceLabel: "EPSG", swatch: nil, multiline: false)
             }
         }
     }
@@ -73,6 +81,14 @@ enum QuickAnswer {
         if let dictionary = evaluateDictionary(text) { return dictionary }
         if let timeResult = evaluateTime(text, now: now, localTimeZone: localTimeZone) { return timeResult }
         if let dateResult = evaluateDateMath(text, now: now) { return dateResult }
+        // Evaluate EPSG and coordinates before arithmetic so comma-separated
+        // pairs are never tokenized as grouped numbers or subtractions.
+        if let epsg = evaluateEPSG(text) { return epsg }
+        switch evaluateCoordinate(text) {
+        case .match(let result): return result
+        case .outOfRange: return nil
+        case .notCoordinate: break
+        }
 
         if text.hasSuffix("=") {
             text = String(text.dropLast()).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -383,6 +399,173 @@ enum QuickAnswer {
             }
         }
         return nil
+    }
+
+    // MARK: - Coordinates & EPSG
+
+    private enum CoordinateEvaluation {
+        case match(Result)
+        case outOfRange
+        case notCoordinate
+    }
+
+    private struct EPSGEntry {
+        let name: String
+        let description: String
+    }
+
+    private static let epsgTable: [Int: EPSGEntry] = [
+        4326: EPSGEntry(name: "WGS 84", description: "Geographic CRS · Latitude/longitude degrees on WGS 84 ellipsoid (GPS)"),
+        3857: EPSGEntry(name: "Web Mercator", description: "Projected CRS · Spherical Mercator in meters used by web maps"),
+        4269: EPSGEntry(name: "NAD83", description: "Geographic CRS · North American Datum 1983 (degrees)"),
+        4258: EPSGEntry(name: "ETRS89", description: "Geographic CRS · European Terrestrial Reference System 1989 (degrees)"),
+        27700: EPSGEntry(name: "OSGB36 / British National Grid", description: "Projected CRS · Great Britain Ordnance Survey grid (meters)"),
+        32610: EPSGEntry(name: "WGS 84 / UTM zone 10N", description: "Projected CRS · Northern hemisphere UTM, 126°W–120°W (meters)"),
+        32611: EPSGEntry(name: "WGS 84 / UTM zone 11N", description: "Projected CRS · Northern hemisphere UTM, 120°W–114°W (meters)"),
+        32612: EPSGEntry(name: "WGS 84 / UTM zone 12N", description: "Projected CRS · Northern hemisphere UTM, 114°W–108°W (meters)"),
+        32613: EPSGEntry(name: "WGS 84 / UTM zone 13N", description: "Projected CRS · Northern hemisphere UTM, 108°W–102°W (meters)"),
+        32614: EPSGEntry(name: "WGS 84 / UTM zone 14N", description: "Projected CRS · Northern hemisphere UTM, 102°W–96°W (meters)"),
+        32615: EPSGEntry(name: "WGS 84 / UTM zone 15N", description: "Projected CRS · Northern hemisphere UTM, 96°W–90°W (meters)"),
+        32616: EPSGEntry(name: "WGS 84 / UTM zone 16N", description: "Projected CRS · Northern hemisphere UTM, 90°W–84°W (meters)"),
+        32617: EPSGEntry(name: "WGS 84 / UTM zone 17N", description: "Projected CRS · Northern hemisphere UTM, 84°W–78°W (meters)"),
+        32618: EPSGEntry(name: "WGS 84 / UTM zone 18N", description: "Projected CRS · Northern hemisphere UTM, 78°W–72°W (meters)"),
+        32619: EPSGEntry(name: "WGS 84 / UTM zone 19N", description: "Projected CRS · Northern hemisphere UTM, 72°W–66°W (meters)"),
+        32717: EPSGEntry(name: "WGS 84 / UTM zone 17S", description: "Projected CRS · Southern hemisphere UTM, 84°W–78°W (meters)"),
+        32718: EPSGEntry(name: "WGS 84 / UTM zone 18S", description: "Projected CRS · Southern hemisphere UTM, 78°W–72°W (meters)"),
+        32719: EPSGEntry(name: "WGS 84 / UTM zone 19S", description: "Projected CRS · Southern hemisphere UTM, 72°W–66°W (meters)"),
+    ]
+
+    private static let epsgRegex = try! NSRegularExpression(
+        pattern: "^epsg(?::\\s*|\\s+)(\\d{1,6})$",
+        options: [.caseInsensitive]
+    )
+
+    private static let coordinateTrailingRegex = try! NSRegularExpression(
+        pattern: "^([+-]?\\d+(?:\\.\\d+)?)\\s*(°)?\\s*([NSEW])?(\\s*,\\s*|\\s+)([+-]?\\d+(?:\\.\\d+)?)\\s*(°)?\\s*([NSEW])?$",
+        options: [.caseInsensitive]
+    )
+
+    private static let coordinateLeadingRegex = try! NSRegularExpression(
+        pattern: "^([NSEW])\\s*(\\d+(?:\\.\\d+)?)\\s*(°)?(\\s*,\\s*|\\s+)([NSEW])\\s*(\\d+(?:\\.\\d+)?)\\s*(°)?$",
+        options: [.caseInsensitive]
+    )
+
+    private static func evaluateEPSG(_ text: String) -> Result? {
+        let ns = text as NSString
+        guard let match = epsgRegex.firstMatch(in: text, range: NSRange(location: 0, length: ns.length)),
+              let code = Int(ns.substring(with: match.range(at: 1))),
+              let entry = epsgTable[code] else {
+            return nil
+        }
+        return Result(
+            answer: "EPSG:\(code) — \(entry.name)",
+            detail: entry.description,
+            kind: .epsg
+        )
+    }
+
+    private static func evaluateCoordinate(_ text: String) -> CoordinateEvaluation {
+        let ns = text as NSString
+        let fullRange = NSRange(location: 0, length: ns.length)
+
+        let lat: Double
+        let lon: Double
+
+        if let match = coordinateTrailingRegex.firstMatch(in: text, range: fullRange) {
+            let latRaw = ns.substring(with: match.range(at: 1))
+            let hasLatDeg = match.range(at: 2).location != NSNotFound
+            let latHemi = match.range(at: 3).location != NSNotFound
+                ? ns.substring(with: match.range(at: 3)).uppercased()
+                : nil
+            let separator = ns.substring(with: match.range(at: 4))
+            let lonRaw = ns.substring(with: match.range(at: 5))
+            let hasLonDeg = match.range(at: 6).location != NSNotFound
+            let lonHemi = match.range(at: 7).location != NSNotFound
+                ? ns.substring(with: match.range(at: 7)).uppercased()
+                : nil
+
+            // Avoid treating plain thousands-separated integers like "1,000" as lat/lon.
+            if separator == ",",
+               !hasLatDeg, !hasLonDeg,
+               latHemi == nil, lonHemi == nil,
+               !latRaw.contains("."), !lonRaw.contains("."),
+               !latRaw.hasPrefix("+"), !latRaw.hasPrefix("-"),
+               !lonRaw.hasPrefix("+"), !lonRaw.hasPrefix("-") {
+                return .notCoordinate
+            }
+
+            if (latRaw.hasPrefix("+") || latRaw.hasPrefix("-")) && latHemi != nil { return .notCoordinate }
+            if (lonRaw.hasPrefix("+") || lonRaw.hasPrefix("-")) && lonHemi != nil { return .notCoordinate }
+            if let latHemi, latHemi != "N" && latHemi != "S" { return .notCoordinate }
+            if let lonHemi, lonHemi != "E" && lonHemi != "W" { return .notCoordinate }
+
+            guard let rawLat = Double(latRaw), let rawLon = Double(lonRaw) else { return .notCoordinate }
+            lat = latHemi == "S" ? -rawLat : rawLat
+            lon = lonHemi == "W" ? -rawLon : rawLon
+        } else if let match = coordinateLeadingRegex.firstMatch(in: text, range: fullRange) {
+            let latHemi = ns.substring(with: match.range(at: 1)).uppercased()
+            let latRaw = ns.substring(with: match.range(at: 2))
+            let lonHemi = ns.substring(with: match.range(at: 5)).uppercased()
+            let lonRaw = ns.substring(with: match.range(at: 6))
+
+            guard (latHemi == "N" || latHemi == "S"),
+                  (lonHemi == "E" || lonHemi == "W"),
+                  let rawLat = Double(latRaw),
+                  let rawLon = Double(lonRaw) else {
+                return .notCoordinate
+            }
+            lat = latHemi == "S" ? -rawLat : rawLat
+            lon = lonHemi == "W" ? -rawLon : rawLon
+        } else {
+            return .notCoordinate
+        }
+
+        guard lat.isFinite, lon.isFinite,
+              (-90.0...90.0).contains(lat),
+              (-180.0...180.0).contains(lon) else {
+            return .outOfRange
+        }
+
+        let normalizedLat = abs(lat) < 1e-12 ? 0.0 : lat
+        let normalizedLon = abs(lon) < 1e-12 ? 0.0 : lon
+        guard let latAbs = formatCoordinateValue(abs(normalizedLat)),
+              let lonAbs = formatCoordinateValue(abs(normalizedLon)),
+              let latSigned = formatCoordinateValue(normalizedLat),
+              let lonSigned = formatCoordinateValue(normalizedLon) else {
+            return .notCoordinate
+        }
+
+        let latDir = normalizedLat >= 0 ? "N" : "S"
+        let lonDir = normalizedLon >= 0 ? "E" : "W"
+
+        var components = URLComponents()
+        components.scheme = "https"
+        components.host = "www.openstreetmap.org"
+        components.path = "/"
+        components.queryItems = [
+            URLQueryItem(name: "mlat", value: latSigned),
+            URLQueryItem(name: "mlon", value: lonSigned),
+        ]
+        components.fragment = "map=15/\(latSigned)/\(lonSigned)"
+
+        return .match(Result(
+            answer: "\(latAbs)° \(latDir), \(lonAbs)° \(lonDir)",
+            detail: "\(latSigned), \(lonSigned) · Open in OpenStreetMap",
+            kind: .coordinate,
+            url: components.url
+        ))
+    }
+
+    private static func formatCoordinateValue(_ value: Double) -> String? {
+        guard value.isFinite else { return nil }
+        let snapped = abs(value) < 1e-12 ? 0.0 : (value * 1_000_000).rounded() / 1_000_000
+        let formatter = NumberFormatter()
+        formatter.numberStyle = .decimal
+        formatter.locale = Locale(identifier: "en_US_POSIX")
+        formatter.usesGroupingSeparator = false
+        formatter.maximumFractionDigits = 6
+        formatter.minimumFractionDigits = 0
+        return formatter.string(from: NSNumber(value: snapped == 0 ? 0.0 : snapped))
     }
 
     // MARK: - Percentages
