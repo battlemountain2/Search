@@ -11880,12 +11880,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// web_accessible_resources before using an extension view.
     @available(macOS 15.4, *)
     private func routeExtensionReturn(_ action: WKNavigationAction, from webView: WKWebView) -> Bool {
-        guard let tab = tab(for: webView) else {
-            if let preload = preloadedHit?.tab, preload.built === webView {
-                preload.didCommit()
-                preload.applyRememberedZoom()
-                return
-            } return false }
+        guard let tab = tab(for: webView) else { return false }
         let source = tab.extensionReturn.source(for: action)
         guard let requested = action.request.url else { return false }
         let target = Extensions.current(requested)
@@ -12936,9 +12931,8 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// reload to fetch, because there is no longer an address to fetch.
     func webViewDidClose(_ webView: WKWebView) {
         guard let tab = tab(for: webView) else {
-            if let preload = preloadedHit?.tab, preload.built === webView {
-                preload.didCommit()
-                preload.applyRememberedZoom()
+            if isPreload(webView) {
+                discardPreload()
                 return
             }
             // A small window's page, in no row: its window goes, as a pop-up
