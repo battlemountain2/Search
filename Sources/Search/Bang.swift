@@ -16,10 +16,10 @@ struct Bang: Equatable {
     }
 
     static let builtIn: [Bang] = {
-        func site(_ host: String) -> SearchSite? {
+        @MainActor func site(_ host: String) -> SearchSite? {
             SiteSearch.builtIn.first { $0.host == host }
         }
-        func fromSite(_ trigger: String, aliases: [String] = [], host: String,
+        @MainActor func fromSite(_ trigger: String, aliases: [String] = [], host: String,
                       fallbackName: String, fallbackTemplate: String) -> Bang {
             let found = site(host)
             return Bang(
