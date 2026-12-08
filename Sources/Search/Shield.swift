@@ -26,8 +26,10 @@ final class Shield: ObservableObject {
     }
 
     private(set) var list: WKContentRuleList?
+    private(set) var filterLists: [WKContentRuleList] = []
     private var customLists: [WKContentRuleList] = []
     private var preparing = false
+    private var restoringFilterLists = false
     private var restoringCustomFilters = false
 
     // The list is prepared in the background at launch, and a page that
@@ -43,13 +45,19 @@ final class Shield: ObservableObject {
     /// Runs `load` now, or, while the core list is being prepared, once it is
     /// ready, compiling it failed, or a second has passed.
     func whenReady(_ load: @escaping () -> Void) {
-        guard !settled, enabled, preparing || restoringCustomFilters else { return load() }
+        guard !settled, enabled, preparing || restoringFilterLists || restoringCustomFilters else { return load() }
         if held.isEmpty {
             DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
                 MainActor.assumeIsolated { self?.release() }
             }
         }
         held.append(load)
+    }
+
+    func setRestoringFilterLists(_ restoring: Bool) {
+        guard restoring != restoringFilterLists else { return }
+        restoringFilterLists = restoring
+        releaseIfReady()
     }
 
     func setRestoringCustomFilters(_ restoring: Bool) {
@@ -59,7 +67,7 @@ final class Shield: ObservableObject {
     }
 
     private func releaseIfReady() {
-        if !preparing && !restoringCustomFilters { release() }
+        if !preparing && !restoringFilterLists && !restoringCustomFilters { release() }
     }
 
     private func release() {
@@ -115,6 +123,7 @@ final class Shield: ObservableObject {
     private final class Page {
         var host: String?
         var builtIn: WKContentRuleList?
+        var filters: [WKContentRuleList] = []
         var custom: [WKContentRuleList] = []
     }
 
@@ -131,17 +140,29 @@ final class Shield: ObservableObject {
 
     private func set(_ controller: WKUserContentController, page: Page, on: Bool) {
         let builtIn = on ? list : nil
+        let filters = on ? filterLists : []
         let custom = on ? customLists : []
         if page.builtIn !== builtIn {
             if let old = page.builtIn { controller.remove(old) }
             if let builtIn { controller.add(builtIn) }
             page.builtIn = builtIn
         }
+        if !page.filters.elementsEqual(filters, by: { $0 === $1 }) {
+            page.filters.forEach { controller.remove($0) }
+            filters.forEach { controller.add($0) }
+            page.filters = filters
+        }
         if !page.custom.elementsEqual(custom, by: { $0 === $1 }) {
             page.custom.forEach { controller.remove($0) }
             custom.forEach { controller.add($0) }
             page.custom = custom
         }
+    }
+
+    func setFilterLists(_ lists: [WKContentRuleList]) {
+        guard !filterLists.elementsEqual(lists, by: { $0 === $1 }) else { return }
+        filterLists = lists
+        apply()
     }
 
     func setCustomList(_ lists: [WKContentRuleList]) {
@@ -311,6 +332,7 @@ final class Shield: ObservableObject {
         store.getAvailableContentRuleListIdentifiers { identifiers in
             for old in identifiers ?? [] where old != identifier
                 && !old.hasPrefix(CustomFilters.identifierPrefix)
+                && !old.hasPrefix(ShieldLists.cachePrefix)
                 && (old == "office-shield" || old.hasPrefix("office-shield-")) {
                 store.removeContentRuleList(forIdentifier: old) { _ in }
             }

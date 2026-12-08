@@ -9,7 +9,7 @@ import WebKit
 // rules each, well under WebKit's 150k cap) and caches both the raw lists
 // on disk and the compiled bytecode in WKContentRuleListStore.
 
-enum ShieldListKind: String, CaseIterable, Identifiable {
+enum ShieldListKind: String, CaseIterable, Identifiable, Sendable {
     case ublockFilters = "ublock"
     case easyList = "easylist"
     case easyPrivacy = "easyprivacy"
@@ -17,6 +17,7 @@ enum ShieldListKind: String, CaseIterable, Identifiable {
     case annoyances = "annoyances"
 
     var id: String { rawValue }
+    var defaultsKey: String { "shield.lists.\(rawValue)" }
 
     var title: String {
         switch self {
@@ -59,18 +60,17 @@ enum ShieldLists {
         Store.folder.appendingPathComponent("ShieldLists", isDirectory: true)
     }
 
-    static func cacheFile(for kind: ShieldListKind) -> URL {
-        cacheFolder.appendingPathComponent("\(kind.rawValue).txt")
+    static func cacheFile(for kind: ShieldListKind, in folder: URL = cacheFolder) -> URL {
+        folder.appendingPathComponent("\(kind.rawValue).txt")
     }
 
-    static func saveCached(_ text: String, for kind: ShieldListKind) {
-        let folder = cacheFolder
+    static func saveCached(_ text: String, for kind: ShieldListKind, in folder: URL = cacheFolder) {
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        try? text.write(to: cacheFile(for: kind), atomically: true, encoding: .utf8)
+        try? text.write(to: cacheFile(for: kind, in: folder), atomically: true, encoding: .utf8)
     }
 
-    struct PackManifest: Codable {
-        struct Pack: Codable {
+    struct PackManifest: Codable, Sendable {
+        struct Pack: Codable, Sendable {
             let identifier: String
             let count: Int
         }
@@ -79,7 +79,7 @@ enum ShieldLists {
         let packs: [Pack]
     }
 
-    struct CachedInput {
+    struct CachedInput: Sendable {
         let fingerprint: String
         let lists: [Data]
         let custom: String
@@ -92,11 +92,11 @@ enum ShieldLists {
     // Bump this version when the compiler changes its rule output.
     private static let compilerVersion = "1"
 
-    static func cachedInput(_ kinds: [ShieldListKind], custom: String) -> CachedInput {
+    static func cachedInput(_ kinds: [ShieldListKind], custom: String, in folder: URL = cacheFolder) -> CachedInput {
         var fields = [compilerVersion]
         var lists: [Data] = []
         for kind in kinds {
-            let data = try? Data(contentsOf: cacheFile(for: kind))
+            let data = try? Data(contentsOf: cacheFile(for: kind, in: folder))
             let digest = data.map { hexDigest($0) } ?? "missing"
             fields.append("\(kind.rawValue):\(digest)")
             if let data { lists.append(data) }
@@ -109,59 +109,93 @@ enum ShieldLists {
         SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
     }
 
-    private static var packManifestFile: URL {
-        cacheFolder.appendingPathComponent(cachePrefix + "manifest.json")
+    private static func packManifestFile(in folder: URL) -> URL {
+        folder.appendingPathComponent(cachePrefix + "manifest.json")
     }
 
-    static func packManifest(for fingerprint: String) -> PackManifest? {
-        guard let data = try? Data(contentsOf: packManifestFile),
+    static func packManifest(for fingerprint: String, in folder: URL = cacheFolder) -> PackManifest? {
+        guard let data = try? Data(contentsOf: packManifestFile(in: folder)),
               let manifest = try? JSONDecoder().decode(PackManifest.self, from: data),
               manifest.fingerprint == fingerprint,
               manifest.packs.allSatisfy({ $0.identifier.hasPrefix(cachePrefix) && $0.count > 0 }) else { return nil }
         return manifest
     }
 
-    static func savePackManifest(_ manifest: PackManifest) {
+    static func savePackManifest(_ manifest: PackManifest, in folder: URL = cacheFolder) {
         guard let data = try? JSONEncoder().encode(manifest) else { return }
-        try? FileManager.default.createDirectory(at: cacheFolder, withIntermediateDirectories: true)
-        try? data.write(to: packManifestFile, options: .atomic)
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try? data.write(to: packManifestFile(in: folder), options: .atomic)
+    }
+
+    static func removePackManifest(in folder: URL = cacheFolder) {
+        try? FileManager.default.removeItem(at: packManifestFile(in: folder))
+    }
+
+    struct FetchOutcome: Sendable {
+        let succeeded: [ShieldListKind]
+        let failed: [ShieldListKind]
+        var anyUpdated: Bool { !succeeded.isEmpty }
     }
 
     /// Downloads all enabled filter lists concurrently in the background and saves them to disk.
     static func fetchEnabled(_ kinds: [ShieldListKind]) async -> Bool {
-        guard !kinds.isEmpty else { return false }
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 10
-        config.timeoutIntervalForResource = 25
-        let session = URLSession(configuration: config)
+        await fetchKinds(kinds).anyUpdated
+    }
 
-        return await withTaskGroup(of: Bool.self) { group in
+    static func fetchKinds(
+        _ kinds: [ShieldListKind],
+        in folder: URL = cacheFolder,
+        fetch: (@Sendable (URL) async throws -> Data)? = nil
+    ) async -> FetchOutcome {
+        guard !kinds.isEmpty else { return FetchOutcome(succeeded: [], failed: []) }
+        let session: URLSession?
+        if fetch == nil {
+            let config = URLSessionConfiguration.ephemeral
+            config.timeoutIntervalForRequest = 10
+            config.timeoutIntervalForResource = 25
+            ProxyNetwork.stamp(config)
+            session = URLSession(configuration: config)
+        } else {
+            session = nil
+        }
+        defer { session?.finishTasksAndInvalidate() }
+
+        return await withTaskGroup(of: (ShieldListKind, Bool).self) { group in
             for kind in kinds {
                 group.addTask {
                     var combined: [String] = []
                     for url in kind.urls {
-                        if Task.isCancelled { return false }
-                        var request = URLRequest(url: url)
-                        request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
-                        if let (data, response) = try? await session.data(for: request),
-                           let http = response as? HTTPURLResponse,
-                           (200..<300).contains(http.statusCode),
-                           let text = String(data: data, encoding: .utf8),
-                           !text.isEmpty {
+                        if Task.isCancelled { return (kind, false) }
+                        let data: Data
+                        if let fetch {
+                            guard let fetched = try? await fetch(url) else { continue }
+                            data = fetched
+                        } else if let session {
+                            var request = URLRequest(url: url)
+                            request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+                            guard let (fetched, response) = try? await session.data(for: request),
+                                  let http = response as? HTTPURLResponse,
+                                  (200..<300).contains(http.statusCode) else { continue }
+                            data = fetched
+                        } else {
+                            continue
+                        }
+                        if let text = String(data: data, encoding: .utf8), !text.isEmpty {
                             combined.append(text)
                         }
                     }
-                    guard !Task.isCancelled, combined.count == kind.urls.count else { return false }
-                    saveCached(combined.joined(separator: "\n"), for: kind)
-                    return true
+                    guard !Task.isCancelled, combined.count == kind.urls.count else { return (kind, false) }
+                    saveCached(combined.joined(separator: "\n"), for: kind, in: folder)
+                    return (kind, true)
                 }
             }
 
-            var anyUpdated = false
-            for await updated in group {
-                if updated { anyUpdated = true }
+            var succeeded: [ShieldListKind] = []
+            var failed: [ShieldListKind] = []
+            for await (kind, updated) in group {
+                if updated { succeeded.append(kind) } else { failed.append(kind) }
             }
-            return anyUpdated
+            return FetchOutcome(succeeded: succeeded, failed: failed)
         }
     }
 
