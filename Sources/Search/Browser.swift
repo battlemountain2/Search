@@ -10756,7 +10756,7 @@ final class Browser: NSObject, ObservableObject {
                 list += searchedOffers(for: rest, on: site, typedBefore: before)
             } else if let asked = searchURL(for: typed) {
                 if let quick = QuickAnswer.evaluate(typed) {
-                    var suggestion = Suggestion(key: quick.answer, title: quick.detail, url: asked, kind: .answer)
+                    var suggestion = Suggestion(key: quick.answer, title: quick.detail, url: quick.url ?? asked, kind: .answer)
                     suggestion.answerMeta = quick.meta
                     list.append(suggestion)
                 }
