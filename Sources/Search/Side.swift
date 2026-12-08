@@ -31,6 +31,16 @@ struct SideBar: View {
     /// The greys for that ground, handed down to every row, pin and door.
     private var greys: Greys { onFrame ? .frame : .white }
 
+    /// Whether the column draws its hairline down its inner edge: off the
+    /// frame, where the page meets it edge to edge, or with Home behind the
+    /// tabs. Not while it lies on the glass beside the page: there the
+    /// light hairline read as a white border down a dark page, the glass and
+    /// the page meeting plainly enough without it, as beside the card.
+    /// Folded out over the page, the column keeps it.
+    static func edgeLine(onFrame: Bool, onGlass: Bool, homeBehind: Bool, folded: Bool) -> Bool {
+        (!onFrame && !onGlass) || (homeBehind && !folded)
+    }
+
     @Namespace private var pill
     /// The live tab's glass, when it is glass (LiquidTab.swift). Kept, not
     /// watched: only its panes read it, and they watch it themselves. As a
@@ -406,7 +416,8 @@ struct SideBar: View {
         }
         .clipped()
         .overlay(alignment: innerEdge) {
-            if !prefs.zenBorderless, !onFrame || (browser.homeBehindChrome && !browser.folded) {
+            if !prefs.zenBorderless, Self.edgeLine(onFrame: onFrame, onGlass: browser.glassUnder,
+                                                   homeBehind: browser.homeBehindChrome, folded: browser.folded) {
                 Rectangle().fill(Palette.hairline).frame(width: 1)
             }
         }
@@ -960,7 +971,7 @@ struct SideBar: View {
                     .frame(minHeight: 0, maxHeight: .infinity, alignment: .top)
                     // The live tab as a pane of Liquid Glass, held to the
                     // room (LiquidTab.swift). Nothing unless it is on.
-                    .liveLens(browser, motion: lens)
+                    .liveLens(browser, motion: lens, spills: .horizontal)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
                         room.height = $0
                         refit()
@@ -1432,7 +1443,7 @@ struct SideBar: View {
             }
         } }
         .coordinateSpace(name: "pins")
-        .liveLens(browser, motion: pinLens)
+        .liveLens(browser, motion: pinLens, spills: [.horizontal, .vertical])
         .onGeometryChange(for: CGRect.self, of: { $0.frame(in: .named("column")) }) { [frames] in frames.grid = $0 }
     }
 
