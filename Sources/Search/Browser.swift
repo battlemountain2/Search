@@ -10831,8 +10831,17 @@ final class Browser: NSObject, ObservableObject {
 
     var preloadedURL: URL? { preloadedHit?.url }
 
+    var preloadedTab: Tab? { preloadedHit?.tab }
+
     func isPreload(_ webView: WKWebView) -> Bool {
         preloadedHit?.tab?.built === webView
+    }
+
+    func testAttachPreload(_ tab: Tab, for url: URL, typed: String) {
+        guard Store.testing else { return }
+        tab.delegate = self
+        tab.setMuted(true, auto: true)
+        preloadedHit = PreloadHit(url: url, typed: typed, tab: tab)
     }
 
     func discardPreload() {
