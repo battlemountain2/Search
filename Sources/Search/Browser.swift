@@ -4928,7 +4928,7 @@ final class Browser: NSObject, ObservableObject {
                 && !defs.contains(where: { $0.home == favourite.url.absoluteString }) {
                 let host = favourite.url.host()?.replacingOccurrences(of: "www.", with: "") ?? ""
                 defs.append(PinDef(id: UUID(), letter: host.first.map { String($0).uppercased() } ?? "•",
-                                   home: favourite.url.absoluteString, title: favourite.title, name: nil, titled: true))
+                                   home: favourite.url.absoluteString, title: favourite.title, name: favourite.name, titled: true))
                 pins += 1
                 brought.append(favourite.url)
             }
@@ -4952,7 +4952,7 @@ final class Browser: NSObject, ObservableObject {
                 let host = page.item.url.host()?.replacingOccurrences(of: "www.", with: "") ?? ""
                 defs.append(PinDef(id: UUID(), letter: host.first.map { String($0).uppercased() } ?? "•",
                                    home: page.item.url.absoluteString, title: page.item.title,
-                                   name: nil, listed: true, folder: page.folder, titled: true))
+                                   name: page.item.name, listed: true, folder: page.folder, titled: true))
                 pins += 1
             }
             if let filed {
@@ -4994,7 +4994,7 @@ final class Browser: NSObject, ObservableObject {
                 && !shared.contains(where: { $0.home == item.url.absoluteString }) {
                 let host = item.url.host()?.replacingOccurrences(of: "www.", with: "") ?? ""
                 shared.append(PinDef(id: UUID(), letter: host.first.map { String($0).uppercased() } ?? "•",
-                                     home: item.url.absoluteString, title: item.title, name: nil, titled: true))
+                                     home: item.url.absoluteString, title: item.title, name: item.name, titled: true))
                 pins += 1
                 brought.append(item.url)
             }
@@ -5175,7 +5175,7 @@ final class Browser: NSObject, ObservableObject {
         func asleep(_ item: ArcSidebar.Item) -> Tab {
             let tab = Tab(configuration: Web.configuration(space: space))
             prepare(tab)
-            tab.restore(url: item.url, title: item.title)
+            tab.restore(url: item.url, title: item.title, name: item.name)
             return tab
         }
         func fresh(_ have: [String]) -> [(item: ArcSidebar.Item, folder: String?)] {
@@ -5200,7 +5200,7 @@ final class Browser: NSObject, ObservableObject {
             let new = fresh(saved.tabs.map(\.url))
             saved.tabs += new.map { page in
                 Session.Entry(url: page.item.url.absoluteString, title: page.item.title,
-                              groupID: group(page.folder, in: &groups))
+                              name: page.item.name, groupID: group(page.folder, in: &groups))
             }
             saved.groups = groups
             Session.write(now: true, space: space, saved)
@@ -5242,7 +5242,7 @@ final class Browser: NSObject, ObservableObject {
         let new = fresh(saved.tabs.map(\.url))
         saved.tabs += new.map { page in
             Session.Entry(url: page.item.url.absoluteString, title: page.item.title,
-                          groupID: group(page.folder, in: &groups))
+                          name: page.item.name, groupID: group(page.folder, in: &groups))
         }
         saved.groups = groups
         writeRow(space, saved, now: true)

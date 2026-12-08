@@ -63,6 +63,7 @@ in [ROADMAP.md](ROADMAP.md).
 
 ### Fixed
 
+- Arc import keeps custom names on favourites and pinned tabs, including tabs imported asleep from folders. The page's saved title is kept separately. `swift test --filter ImportFileTests.testArcImport` ([#2165](https://github.com/driceroland/Search/issues/2165))
 - A link from another app opened in a small window leaves Search's browser windows behind the app you were in: the main window still came forward with it, as macOS brings an app's main window with its key one, and Search asked again with every window when it wasn't let in front. Once Search is in front they go back under that app's window, in their order, and only the small window is over it. `swift test --filter LittleWindowFrameTests` (reported by email, idea 1834)
 - Settings in a tab keeps its place: scrolled down a section, gone to another tab and back, it opened at the section's top again, since only the tab on screen is drawn. Each Settings tab now comes back as far down each section as it was read, with its Advanced still open. `swift test --filter SettingsScrollKeptTests` (reported by email, idea 1945)
 - A page loading in a tab stays in Search: a redirect, or a link followed in the page, to a site with a web app added to the Dock from Safari opened that app, without asking. Links from other apps still go where macOS sends them. `swift test --filter StayInSearchTests` (idea 1862). Reported by [@Guigouvuo](https://github.com/Guigouvuo) ([#2159](https://github.com/driceroland/Search/issues/2159))
