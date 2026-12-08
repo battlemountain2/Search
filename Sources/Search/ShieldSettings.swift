@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ShieldSettings: View {
     @ObservedObject private var shield = Shield.shared
+    @ObservedObject private var filterLists = FilterLists.shared
     @ObservedObject private var custom = CustomFilters.shared
     @State private var site = ""
     @State private var listURL = ""
@@ -32,6 +33,21 @@ struct ShieldSettings: View {
             Line(host) {
                 Pill("Remove") { shield.pause(host, false) }
                     .accessibilityLabel("Remove \(host) from sites Shield is off for")
+            }
+        }
+        Rule()
+        Line("Filter lists", filterListsStatus) {
+            Pill("Update now") { filterLists.updateNow() }
+                .disabled(filterLists.enabledKinds.isEmpty || filterLists.refreshing)
+        }
+        ForEach(ShieldListKind.allCases) { kind in
+            Rule()
+            Line(kind.title) {
+                Switch(on: Binding(
+                    get: { filterLists.isEnabled(kind) },
+                    set: { filterLists.setEnabled($0, for: kind) }
+                ))
+                .accessibilityLabel(kind.title)
             }
         }
         Rule()
@@ -106,6 +122,26 @@ struct ShieldSettings: View {
         guard let url = newList else { return }
         custom.add(url)
         listURL = ""
+    }
+
+    private var filterListsStatus: String? {
+        let countText = "\(filterLists.ruleCount) rules"
+        if let trouble = filterLists.trouble {
+            return filterLists.ruleCount > 0 ? "\(countText) · \(trouble)" : trouble
+        }
+        if filterLists.refreshing {
+            return filterLists.ruleCount > 0 ? "\(countText) · Updating filter lists…" : "Updating filter lists…"
+        }
+        if filterLists.compiling {
+            return filterLists.ruleCount > 0 ? "\(countText) · Preparing filter lists…" : "Preparing filter lists…"
+        }
+        if filterLists.enabledKinds.isEmpty {
+            return "All filter lists are off"
+        }
+        if let date = filterLists.lastUpdated?.formatted(date: .abbreviated, time: .shortened) {
+            return "\(countText) · Last updated \(date)"
+        }
+        return filterLists.ruleCount > 0 ? countText : "Updating on next check"
     }
 
     private func listStatus(_ list: String) -> String? {
