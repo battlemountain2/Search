@@ -102,13 +102,26 @@ struct Omnibox: View {
             } else {
                 GeometryReader { geometry in
                     let size = geometry.size
-                    let width = max(0, min(Metrics.fieldWidth, size.width - 28))
+                    let width = Self.width(in: size.width)
                     let y = Self.floatingFieldTop(in: size.height, fitted: fitted, high: high)
                     content(width: width, inputTop: y, spaceBelow: size.height - y - Self.fieldHeight)
                 }
             }
         }
         .allowsHitTesting(browser.fieldShowing)
+    }
+
+    /// The field's width in room that wide: its usual width, or the room
+    /// less a margin on either side when that is narrower.
+    static func width(in room: CGFloat) -> CGFloat {
+        min(Metrics.fieldWidth, max(0, room - 28))
+    }
+
+    /// Centred on a window that wide, the field and its list stand clear of
+    /// a column that wide at the window's side, with a margin (#2254).
+    static func clearsColumn(window: CGFloat, column: CGFloat) -> Bool {
+        guard column > 0 else { return true }
+        return (window - width(in: window)) / 2 >= column + 14
     }
 
     private func content(width: CGFloat, inputTop: CGFloat, spaceBelow: CGFloat) -> some View {
