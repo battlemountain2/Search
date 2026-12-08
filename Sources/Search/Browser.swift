@@ -3926,6 +3926,7 @@ final class Browser: NSObject, ObservableObject {
             Spaces.seedHistories()
             Shield.shared.enabled = prefs.shielded
             Shield.shared.compile()
+            FilterLists.shared.start()
             CaptivePortal.shared.setEnabled(prefs.detectsCaptivePortals)
             CustomFilters.shared.start()
             if #available(macOS 15.4, *) { Extensions.shared.start(for: self) }
