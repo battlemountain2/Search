@@ -112,6 +112,10 @@ final class QuickAnswerTests: XCTestCase {
         XCTAssertNil(QuickAnswer.evaluate("-37.7749 N, 122.4194 W"))
         XCTAssertNil(QuickAnswer.evaluate("37.7749, -122.4194, 10"))
         XCTAssertNil(QuickAnswer.evaluate("1,000"))
+        XCTAssertNil(QuickAnswer.evaluate("1, 000"))
+        XCTAssertNil(QuickAnswer.evaluate("10 20"))
+        XCTAssertNil(QuickAnswer.evaluate("10, 20"))
+        XCTAssertNil(QuickAnswer.evaluate("37, 122"))
 
         // Arithmetic with grouped numbers or subtraction remains unaffected.
         XCTAssertEqual(QuickAnswer.evaluate("1,000 - 200"), .init(answer: "800", detail: "1,000 - 200", kind: .math))

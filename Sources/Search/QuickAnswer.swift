@@ -477,16 +477,14 @@ enum QuickAnswer {
             let latHemi = match.range(at: 3).location != NSNotFound
                 ? ns.substring(with: match.range(at: 3)).uppercased()
                 : nil
-            let separator = ns.substring(with: match.range(at: 4))
             let lonRaw = ns.substring(with: match.range(at: 5))
             let hasLonDeg = match.range(at: 6).location != NSNotFound
             let lonHemi = match.range(at: 7).location != NSNotFound
                 ? ns.substring(with: match.range(at: 7)).uppercased()
                 : nil
 
-            // Avoid treating plain thousands-separated integers like "1,000" as lat/lon.
-            if separator == ",",
-               !hasLatDeg, !hasLonDeg,
+            // Require a decimal point, sign, hemisphere letter, or degree symbol so plain integer pairs are not treated as lat/lon.
+            if !hasLatDeg, !hasLonDeg,
                latHemi == nil, lonHemi == nil,
                !latRaw.contains("."), !lonRaw.contains("."),
                !latRaw.hasPrefix("+"), !latRaw.hasPrefix("-"),
