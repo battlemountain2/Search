@@ -57,13 +57,17 @@ struct ZenTopBar: View {
         .background {
             if ground != .card {
                 ZStack(alignment: .bottom) {
-                    if !browser.glassy, ground != .frame {
-                        Palette.ground
-                        if !prefs.toolbarMatchesPage { SpaceWash(look: browser.wash) }
-                    }
-                    if prefs.toolbarMatchesPage {
-                        ToolbarTint(tab: browser.active, wash: ground == .frame || browser.glassy ? nil : browser.wash)
-                            .clipShape(.rect(cornerRadius: ground == .frame ? 8 : 0))
+                    if browser.homeBehindChrome {
+                        Palette.ground.opacity(HomeBackground.chromeTint)
+                    } else {
+                        if !browser.glassy, ground != .frame {
+                            Palette.ground
+                            if !prefs.toolbarMatchesPage { SpaceWash(look: browser.wash) }
+                        }
+                        if prefs.toolbarMatchesPage {
+                            ToolbarTint(tab: browser.active, wash: ground == .frame || browser.glassy ? nil : browser.wash)
+                                .clipShape(RoundedRectangle(cornerRadius: ground == .frame ? 8 : 0, style: .continuous))
+                        }
                     }
                     if ground == .own, !browser.glassy {
                         Rectangle().fill(Palette.hairline).frame(height: 1)
@@ -109,7 +113,9 @@ struct ZenTopBar: View {
                     }
                 }
             } else {
-                Color.clear.frame(width: 76, height: 24)
+                ZenToolbarButton(icon: "chevron.backward", disabled: true, help: "Back   ⌘[") {}
+                ZenToolbarButton(icon: "chevron.forward", disabled: true, help: "Forward   ⌘]") {}
+                ZenToolbarButton(icon: "arrow.clockwise", disabled: true, help: "Reload Page   ⌘R") {}
             }
         }
     }
@@ -141,7 +147,7 @@ struct ZenTopBar: View {
                     .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.30))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 4))
+                    .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             } else if shy {
                 Text("PRIVATE")
                     .font(.system(size: 8.5, weight: .semibold))
@@ -149,7 +155,7 @@ struct ZenTopBar: View {
                     .foregroundStyle(Color.purple.opacity(0.95))
                     .padding(.horizontal, 5)
                     .padding(.vertical, 1.5)
-                    .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+                    .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
             }
 
             if isEditing {
@@ -232,7 +238,7 @@ struct ZenTopBar: View {
         .padding(.horizontal, 8)
         .frame(height: 27)
         .background {
-            RoundedRectangle(cornerRadius: 6.5, style: .continuous)
+            RoundedRectangle(cornerRadius: 7, style: .continuous)
                 .fill(
                     burner ? Color.orange.opacity(highlighted ? 0.18 : 0.11)
                     : (shy ? Color.purple.opacity(highlighted ? 0.18 : 0.11)
@@ -285,7 +291,14 @@ struct ZenTopBar: View {
     private var addressCapsule: some View {
         if let tab = browser.active {
             HStack(spacing: 6) {
-                securityButton(for: tab)
+                if tab.burner || tab.shy || !tab.isBlank {
+                    securityButton(for: tab)
+                } else {
+                    Image(systemName: "magnifyingglass")
+                        .font(.system(size: 9.5, weight: .semibold))
+                        .foregroundStyle(Palette.muted)
+                        .frame(width: 15, height: 15)
+                }
 
                 if tab.burner {
                     Text("BURNER")
@@ -294,7 +307,7 @@ struct ZenTopBar: View {
                         .foregroundStyle(Color(red: 1.0, green: 0.72, blue: 0.30))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Color.orange.opacity(0.24), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 } else if tab.shy {
                     Text("PRIVATE")
                         .font(.system(size: 8.5, weight: .semibold))
@@ -302,7 +315,7 @@ struct ZenTopBar: View {
                         .foregroundStyle(Color.purple.opacity(0.95))
                         .padding(.horizontal, 5)
                         .padding(.vertical, 1.5)
-                        .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4))
+                        .background(Color.purple.opacity(0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                 }
 
                 // Domain text / inline address editor
@@ -498,7 +511,7 @@ struct ZenTopBar: View {
                 let at = event.locationInWindow
                 let point = CGPoint(x: at.x, y: view.bounds.height - at.y)
                 let below = browser.offers.isEmpty ? 0 : CGFloat(browser.offers.count) * 44 + 20
-                let w = max(capsuleFrame.width, 340)
+                let w = max(capsuleFrame.width, isIntegrated ? 420 : 360)
                 let room = CGRect(x: capsuleFrame.minX, y: capsuleFrame.minY, width: w, height: capsuleFrame.height + below)
                 guard !room.contains(point) else { return }
                 browser.dismiss()
