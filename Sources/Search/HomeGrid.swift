@@ -172,6 +172,9 @@ struct HomeGrid: View {
                     Capsule(style: .continuous)
                         .fill(chipFill)
                 )
+                .background {
+                    if !overPage { WallBacking(shape: Capsule(style: .continuous)) }
+                }
                 .overlay(
                     Capsule(style: .continuous)
                         .strokeBorder(Palette.hairline.opacity(hovering || overPage ? 0.95 : 0.6), lineWidth: 0.75)
@@ -241,10 +244,14 @@ struct HomeGrid: View {
                     Capsule(style: .continuous)
                         .fill(hovering ? (overPage ? Palette.ground : Palette.wash) : (overPage ? Palette.ground.opacity(0.75) : Palette.ink.opacity(0.03)))
                 )
+                .background {
+                    if !overPage { WallBacking(shape: Capsule(style: .continuous)) }
+                }
                 .overlay(
                     Capsule(style: .continuous)
                         .strokeBorder(Palette.hairline.opacity(hovering || overPage ? 0.9 : 0.55), lineWidth: 0.75)
                 )
+                .shadow(color: overPage ? .black.opacity(0.08) : .clear, radius: 6, y: 2)
                 .contentShape(Capsule())
             }
             .buttonStyle(.plain)

@@ -160,7 +160,9 @@ struct Omnibox: View {
                                 HomeTiles(browser: browser, floating: true, floatingWidth: width)
                                     .transition(.opacity)
                             } else if showsChips {
-                                HomeGrid(browser: browser, floating: true).frame(width: width)
+                                HomeGrid(browser: browser, floating: true)
+                                    .frame(width: width)
+                                    .transition(.opacity)
                             }
                         }
                         .offset(y: Self.fieldHeight + (showsList ? 8 : 12))
@@ -178,6 +180,7 @@ struct Omnibox: View {
                 // keystrokes, they trailed behind the field.
                 .animation(Motion.quick, value: showsList)
                 .animation(Motion.quick, value: showsTiles)
+                .animation(Motion.quick, value: showsChips)
                 .animation(Motion.settle, value: refused)
             }
         }
