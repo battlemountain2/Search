@@ -102,6 +102,7 @@ final class Browser: NSObject, ObservableObject {
                 DispatchQueue.main.async { held.forEach { $0.present() } }
             }
             guard oldValue != activeID else { return }
+            discardPreload()
             cancelSuggestionEnrichment()
             if let id = activeID, let next = tabs.first(where: { $0.id == id }) {
                 if next.autoMuted { next.setMuted(false, auto: false) }
@@ -515,7 +516,7 @@ final class Browser: NSObject, ObservableObject {
             // the next ⌘T or ⌘K came up in the line instead of over the
             // page, and with the line turned off, nowhere at all (#1374).
             if !editing, inlineEdit { inlineEdit = false }
-            if !editing { editingPeek = false }
+            if !editing { editingPeek = false; discardPreload() }
         }
     }
     /// The field was raised by ⌘L over a peek: it shows the peek's address,
@@ -580,6 +581,7 @@ final class Browser: NSObject, ObservableObject {
             guard siteChip != oldValue else { return }
             // What one place suggested, or was searched for, is no answer
             // for another.
+            discardPreload()
             suggester.stop()
             engineWords = ("", [])
             pastSearches = nil
@@ -595,7 +597,13 @@ final class Browser: NSObject, ObservableObject {
     /// window again — every row, every pin — and the menu bar with it.
     var typed: String {
         get { typing.typed }
-        set { typing.typed = newValue; guess(); warmBlank() }
+        set {
+            // Discard any preloaded top hit the moment typed text changes.
+            if typing.typed != newValue { discardPreload() }
+            typing.typed = newValue
+            guess()
+            warmBlank()
+        }
     }
     let typing = FieldState()
 
@@ -723,7 +731,10 @@ final class Browser: NSObject, ObservableObject {
         set {
             // Walked to, or let go of: the field shows the row again.
             if typing.pickedByTyping { typing.pickedByTyping = false }
-            if typing.picked != newValue { typing.picked = newValue }
+            if typing.picked != newValue {
+                typing.picked = newValue
+                updatePreload()
+            }
         }
     }
     /// Bumped when what was typed isn't an address and can't be searched for.
@@ -740,7 +751,9 @@ final class Browser: NSObject, ObservableObject {
     /// True while the field is a switcher rather than an address bar. ⌘K asks
     /// one question — which of the pages I already have open — and answering it
     /// with somewhere you went last week would be answering a different one.
-    @Published private(set) var summoning = false
+    @Published private(set) var summoning = false {
+        didSet { if summoning { discardPreload() } }
+    }
     /// True between the first ⌘K and letting go of ⌘.
     var cycling = false
 
@@ -5300,6 +5313,7 @@ final class Browser: NSObject, ObservableObject {
     /// Its window closed for good, with others open: every page let go.
     func closeAll() {
         retired = true
+        discardPreload()
         suggester.stop()
         cancelSuggestionEnrichment()
         dozing?.invalidate()
@@ -6062,6 +6076,7 @@ final class Browser: NSObject, ObservableObject {
     /// stays.
     private func putAway() {
         if launching { dismiss(); return }
+        discardPreload()
         summoning = false
         cycling = false
         guard active?.isBlank == false else { return }
@@ -10071,8 +10086,11 @@ final class Browser: NSObject, ObservableObject {
                 }
             }
             warmOfferFavicons()
+            updatePreload()
         }
-        // ⌘K asks nobody (see askEngine, at the end).
+        if typed.trimmingCharacters(in: .whitespaces).isEmpty {
+            discardPreload()
+        }
         if summoning || typed.trimmingCharacters(in: .whitespaces).isEmpty {
             suggester.stop()
             engineWords = ("", [])
@@ -10800,6 +10818,200 @@ final class Browser: NSObject, ObservableObject {
         }
     }
 
+    // MARK: - top hit preloading
+
+    private struct PreloadHit {
+        let url: URL
+        let typed: String
+        var tab: Tab?
+    }
+
+    private var preloadedHit: PreloadHit?
+    private var preloadTask: Task<Void, Never>?
+
+    var preloadedURL: URL? { preloadedHit?.url }
+
+    private func isPreload(_ webView: WKWebView) -> Bool {
+        preloadedHit?.tab?.built === webView
+    }
+
+    func discardPreload() {
+        preloadTask?.cancel()
+        preloadTask = nil
+        if let tab = preloadedHit?.tab {
+            tab.close()
+        }
+        preloadedHit = nil
+    }
+
+    /// Computes the single destination that pressing Return would open right now,
+    /// only when it is safe to preload (never in private tabs, never raw/secret
+    /// URLs, and only when the user has not picked a different row).
+    func preloadCandidate() -> URL? {
+        guard fieldShowing, !summoning, active?.shy != true, !privateWindow else { return nil }
+        let trimmed = typed.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        if picked != nil, !typing.pickedByTyping { return nil }
+        if offers.first?.kind.isCommand == true { return nil }
+        if picked == nil, ending == nil, siteChip == nil, Address.otherApp(from: typed) != nil {
+            return nil
+        }
+        if let picked, typing.pickedByTyping, offers.indices.contains(picked) {
+            let offer = offers[picked]
+            guard offer.tab == nil, offer.kind.isPlace, offer.kind != .elsewhere, offer.kind != .searched else {
+                return nil
+            }
+            return TopHitPreload.isPlainDestination(offer.url) ? offer.url : nil
+        }
+        if ending != nil, let completedURL = Address.url(from: completed) {
+            let id = History.identity(for: completedURL)
+            let isLocalPlace = offers.contains {
+                ($0.kind == .bookmark || $0.kind == .visited || $0.kind == .known)
+                    && History.identity(for: $0.url) == id
+            }
+            guard isLocalPlace, TopHitPreload.isPlainDestination(completedURL) else { return nil }
+            return completedURL
+        }
+        if let site = siteChip {
+            guard let url = site.url(for: trimmed), TopHitPreload.isSafeSearch(url, query: trimmed) else { return nil }
+            return url
+        }
+        if Address.file(from: trimmed) != nil { return nil }
+        if let typedURL = Address.url(from: trimmed) {
+            let id = History.identity(for: typedURL)
+            let isPlainLocal = offers.contains {
+                ($0.kind == .bookmark || $0.kind == .visited || $0.kind == .known)
+                    && History.identity(for: $0.url) == id
+            }
+            guard isPlainLocal, TopHitPreload.isPlainDestination(typedURL) else { return nil }
+            return typedURL
+        }
+        if let (bang, rest) = Bang.match(trimmed) {
+            guard let url = bang.url(for: rest), TopHitPreload.isSafeSearch(url, query: rest) else { return nil }
+            return url
+        }
+        if let (keyword, rest) = Keyword.match(trimmed, in: prefs.keywords) {
+            guard let url = Engine.url(for: rest, template: keyword.template),
+                  TopHitPreload.isSafeSearch(url, query: rest) else { return nil }
+            return url
+        }
+        if let url = searchURL(for: trimmed), TopHitPreload.isSafeSearch(url, query: trimmed) {
+            return url
+        }
+        return nil
+    }
+
+    private func updatePreload() {
+        guard let url = preloadCandidate() else {
+            discardPreload()
+            return
+        }
+        if let current = preloadedHit, current.url == url, current.typed == typed {
+            return
+        }
+        discardPreload()
+        let snapshot = typed
+        preloadedHit = PreloadHit(url: url, typed: snapshot, tab: nil)
+        // Avoid spawning WebContent network requests during offline/headless XCTest runs.
+        guard !Store.testing else { return }
+        preloadTask = Task { [weak self] in
+            try? await Task.sleep(for: TopHitPreload.pause)
+            guard !Task.isCancelled, let self,
+                  let current = self.preloadedHit, current.url == url, current.typed == snapshot,
+                  self.fieldShowing, !self.summoning, self.active?.shy != true, !self.privateWindow
+            else { return }
+            let preloadTab = Tab(configuration: Web.configuration(space: self.spaceID))
+            preloadTab.delegate = self
+            preloadTab.setMuted(true, auto: true)
+            self.preloadedHit?.tab = preloadTab
+            preloadTab.go(to: url)
+        }
+    }
+
+    private func takePreloadedTab(for url: URL) -> Tab? {
+        preloadTask?.cancel()
+        preloadTask = nil
+        guard let current = preloadedHit else { return nil }
+        preloadedHit = nil
+        guard History.identity(for: current.url) == History.identity(for: url),
+              let tab = current.tab
+        else {
+            current.tab?.close()
+            return nil
+        }
+        return tab
+    }
+
+    private func adoptPreloadedTab(_ preload: Tab, url: URL, fromSwitcher: Bool, aside: Bool, front: Bool) -> Tab? {
+        if launching || fromSwitcher, !aside {
+            let into = launching && prefs.usesTabGroups && !preload.shy && !preload.bench
+                ? launchGroup.flatMap { id in tabGroups.firstIndex { $0.id == id } } : nil
+            if let into {
+                preload.groupID = tabGroups[into].id
+                tabGroups[into].collapsed = false
+            }
+            let apart = prefs.usesTabGroups && active.map { group(of: $0) != nil } == true
+            tabs.insert(preload, at: into.map { endOfGroup(tabGroups[$0].id, in: tabs) }
+                ?? (apart ? placeForFront() : placeForNew()))
+            prepare(preload)
+            leaving()
+            activeID = preload.id
+            finishAdoptedPreload(preload)
+            return preload
+        }
+        if aside {
+            tabs.insert(preload, at: placeForNew())
+            prepare(preload)
+            if front {
+                leaving()
+                activeID = preload.id
+            } else {
+                openedBehindLast = preload.id
+                preload.setMuted(false, auto: false)
+            }
+            finishAdoptedPreload(preload)
+            return preload
+        }
+        if !(editingPeek && peekInFront), let tab = active ?? tabs.first, tab.isBlank,
+           let index = tabs.firstIndex(where: { $0.id == tab.id }) {
+            preload.opener = tab.opener
+            preload.popup = tab.popup
+            preload.pin = tab.pin
+            preload.listed = tab.listed
+            preload.pinID = tab.pinID
+            preload.home = tab.home
+            preload.everywhere = tab.everywhere
+            preload.name = tab.name
+            preload.pinTitle = tab.pinTitle
+            preload.groupID = tab.groupID
+            prepare(preload)
+            let wasActive = activeID == tab.id
+            replaceSplitMember(tab.id, with: preload.id)
+            tabs[index] = preload
+            if wasActive {
+                activeID = preload.id
+            } else {
+                preload.setMuted(false, auto: false)
+            }
+            tab.close()
+            rememberSession()
+            finishAdoptedPreload(preload)
+            return preload
+        }
+        preload.close()
+        return nil
+    }
+
+    private func finishAdoptedPreload(_ preload: Tab) {
+        guard preload.built != nil, !preload.loading, preload.committed != nil, let landed = preload.address else { return }
+        preload.applyRememberedZoom()
+        duskLook(preload)
+        Favicons.shared.fetch(for: preload)
+        if !preload.shy, !preload.bench {
+            history(of: preload).record(landed, title: preload.title)
+        }
+    }
+
     /// ⌘K's last row: where what was typed goes when it isn't an open page.
     /// On a blank tab that tab takes it, as before; over a page, a new tab.
     private func switcherFallback() -> Suggestion? {
@@ -10903,6 +11115,7 @@ final class Browser: NSObject, ObservableObject {
     /// same question but must not share an answer: a list that appears under a
     /// resting cursor would otherwise rewrite the field before you had moved.
     func take(_ offer: Suggestion) {
+        discardPreload()
         if offer.kind == .answer, offer.answerMeta?.opensURL != true {
             let board = NSPasteboard.general
             board.clearContents()
@@ -11029,6 +11242,7 @@ final class Browser: NSObject, ObservableObject {
     }
 
     func dismiss() {
+        discardPreload()
         cancelSuggestionEnrichment()
         summoning = false
         cycling = false
@@ -11080,6 +11294,7 @@ final class Browser: NSObject, ObservableObject {
             refusals += 1
             return true
         }
+        discardPreload()
         summoning = false
         siteChip = nil
         picked = nil
@@ -11111,6 +11326,7 @@ final class Browser: NSObject, ObservableObject {
            !(aside && offers[picked].switchesToTab),
            let id = offers[picked].tab,
            let tab = tabs.first(where: { $0.id == id }) {
+            discardPreload()
             summoning = false
             // From the empty page of a pair: that tab comes into the pair.
             if !offers[picked].switchesToTab, let blank = active, blank.isBlank, split(for: blank) != nil, !aside,
@@ -11147,6 +11363,7 @@ final class Browser: NSObject, ObservableObject {
         // Return goes where it always went.
         let chosen = (picked.flatMap { offers.indices.contains($0) ? offers[$0] : nil }) ?? offers.first
         if case .command(let command) = chosen?.kind {
+            discardPreload()
             command.run(on: self)
             editing = false
             typed = ""
@@ -11157,6 +11374,7 @@ final class Browser: NSObject, ObservableObject {
         // vnc://, ssh://, an app's own link: typed for the app that opens
         // it, as Safari does (#1473), not searched for.
         if picked == nil, ending == nil, siteChip == nil, let url = Address.otherApp(from: typed) {
+            discardPreload()
             if Store.testing { Browser.handedOff.append("\(url.scheme ?? ""): typed") } else { NSWorkspace.shared.open(url) }
             editing = false
             typed = ""
@@ -11178,6 +11396,7 @@ final class Browser: NSObject, ObservableObject {
         }
         // search://settings and the rest: the page's own tab, one of each.
         if let page = InternalPage(url: url) {
+            discardPreload()
             show(page)
             picked = nil
             return
@@ -11204,7 +11423,11 @@ final class Browser: NSObject, ObservableObject {
 
     private func goFromField(to url: URL, fromSwitcher: Bool, aside: Bool, front: Bool, typedAddress: Bool, guessed: Bool = false) {
         var going: Tab?
-        if launching || fromSwitcher, !aside {
+        if let preload = takePreloadedTab(for: url),
+           !(editingPeek && peekInFront),
+           let adopted = adoptPreloadedTab(preload, url: url, fromSwitcher: fromSwitcher, aside: aside, front: front) {
+            going = adopted
+        } else if launching || fromSwitcher, !aside {
             // The floating new tab: what was typed gets a tab of its own, and
             // the page the field was raised over stays as it was. The same for
             // ⌘K, whose field looks no different.
@@ -11223,6 +11446,7 @@ final class Browser: NSObject, ObservableObject {
         }
         if typedAddress, let going { typedTo[going.id] = (url, Date()) }
         if guessed, let going { going.dnsRetry.typedGuess(url) }
+        discardPreload()
         editing = false
         typed = ""
     }
@@ -11417,6 +11641,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         _ action: WKNavigationAction,
         decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
     ) {
+        if isPreload(webView),
+           action.shouldPerformDownload
+           || (action.targetFrame?.isMainFrame == true && !["http", "https", "about"].contains(action.request.url?.scheme?.lowercased() ?? "")) {
+            decisionHandler(.cancel)
+            return
+        }
         // A coding agent's tab stays on the web: no file to download, none of
         // Search's own pages, no file:// and no link handed to another app,
         // whoever asked — the agent, the page, or a link it clicked.
@@ -11650,7 +11880,12 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// web_accessible_resources before using an extension view.
     @available(macOS 15.4, *)
     private func routeExtensionReturn(_ action: WKNavigationAction, from webView: WKWebView) -> Bool {
-        guard let tab = tab(for: webView) else { return false }
+        guard let tab = tab(for: webView) else {
+            if let preload = preloadedHit?.tab, preload.built === webView {
+                preload.didCommit()
+                preload.applyRememberedZoom()
+                return
+            } return false }
         let source = tab.extensionReturn.source(for: action)
         guard let requested = action.request.url else { return false }
         let target = Extensions.current(requested)
@@ -12128,6 +12363,15 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if let http = response.response as? HTTPURLResponse, (300...399).contains(http.statusCode) {
             decisionHandler(.allow)
             return
+        }
+        if isPreload(webView) {
+            let isAttachment = (response.response as? HTTPURLResponse)?
+                .value(forHTTPHeaderField: "Content-Disposition")?
+                .trimmingCharacters(in: .whitespaces).lowercased().hasPrefix("attachment") == true
+            if !response.canShowMIMEType || isAttachment {
+                decisionHandler(.cancel)
+                return
+            }
         }
         // A server that says "attachment" means a file to keep, even one
         // WebKit could show. Gmail's download button loads the attachment
@@ -12692,6 +12936,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// reload to fetch, because there is no longer an address to fetch.
     func webViewDidClose(_ webView: WKWebView) {
         guard let tab = tab(for: webView) else {
+            if let preload = preloadedHit?.tab, preload.built === webView {
+                preload.didCommit()
+                preload.applyRememberedZoom()
+                return
+            }
             // A small window's page, in no row: its window goes, as a pop-up
             // window's does, and closing it closes the page, so its opener
             // sees it closed (#1145). Left alone, the window stayed on the
@@ -12732,6 +12981,11 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
         if websitePopup { cancelCapture() }
         popupTab(for: webView)?.popupGesture.clear()
         guard let tab = tab(for: webView) else {
+            if let preload = preloadedHit?.tab, preload.built === webView {
+                preload.didCommit()
+                preload.applyRememberedZoom()
+                return
+            }
             // A page that arrived in a tab of another space, a link's still
             // loading as you went there: the tab's page is this one all the
             // same. Left without its address, its first download later took
