@@ -10831,7 +10831,7 @@ final class Browser: NSObject, ObservableObject {
 
     var preloadedURL: URL? { preloadedHit?.url }
 
-    private func isPreload(_ webView: WKWebView) -> Bool {
+    func isPreload(_ webView: WKWebView) -> Bool {
         preloadedHit?.tab?.built === webView
     }
 
@@ -12621,6 +12621,9 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
     /// sits in: allowing the bubble must not give the site the camera.
     func askedForCapture(_ webView: WKWebView, origin: WKSecurityOrigin, frame: WKFrameInfo, type: WKMediaCaptureType,
                          decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        // A preloading page has never been shown to the user: never auto-grant
+        // remembered permissions or pop a capture prompt over the active tab.
+        if isPreload(webView) { return decisionHandler(.deny) }
         // A coding agent's tab never sees or hears you, whatever a site was
         // allowed before: a grant you gave the site was given to you.
         if tab(for: webView)?.agent == true { return decisionHandler(.deny) }
@@ -12702,6 +12705,7 @@ extension Browser: WKNavigationDelegate, WKUIDelegate {
                  completionHandler: @escaping (WKPermissionDecision) -> Void) {
         let kind: CaptureChoices.Kind? = name == "camera" ? .camera : name == "microphone" ? .microphone : nil
         guard let kind, !origin.host.isEmpty, !Browser.extensionScheme(origin.protocol),
+              !isPreload(webView),
               tab(for: webView)?.agent != true,
               webView.configuration.websiteDataStore.isPersistent, !(popupTab(for: webView)?.shy ?? false)
         else { return completionHandler(.prompt) }

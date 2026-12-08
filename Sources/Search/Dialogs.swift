@@ -117,6 +117,12 @@ extension Browser {
     /// (see peekInFront) waits the same way, until it is in front again.
     @discardableResult
     func ask(from webView: WKWebView, show: @escaping () -> Void, drop: @escaping () -> Void) -> HeldQuestion? {
+        // A preloaded background page is not in `known` and must never pop a
+        // JS panel or permission/auth sheet over the active page before adoption.
+        if isPreload(webView) {
+            drop()
+            return nil
+        }
         let known = tabs + parkedTabs + [peekTab].compactMap { $0 }
         // Questions from tabs that have gone some other way than close(_:).
         for id in heldDialogs.keys where !known.contains(where: { $0.id == id }) {
@@ -205,6 +211,9 @@ extension Browser {
         // yours to do, in a tab of yours.
         if tab(for: webView)?.agent == true {
             AgentControl.log.notice("a file chooser in an agent's tab was refused")
+            return completionHandler(nil)
+        }
+        if isPreload(webView) {
             return completionHandler(nil)
         }
         // Over its own page only, as its other questions are (see ask): a
