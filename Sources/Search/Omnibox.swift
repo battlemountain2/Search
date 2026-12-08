@@ -113,7 +113,7 @@ struct Omnibox: View {
 
     private func content(width: CGFloat, inputTop: CGFloat, spaceBelow: CGFloat) -> some View {
         let showing = browser.fieldShowing && !browser.editingInline && (high || !browser.fieldOnWindow)
-        return ZStack {
+        return ZStack(alignment: .top) {
             if showing {
                 if over {
                     // Reset the cursor over the dimmed cover and floating tiles
