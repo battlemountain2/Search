@@ -132,17 +132,24 @@ struct LibraryDrawer: View {
 
     private var rail: some View {
         VStack(spacing: 6) {
-            Spacer(minLength: 0)
-
-            ForEach(LibrarySection.allCases, id: \.self) { item in
-                RailButton(
-                    item: item,
-                    active: item == section,
-                    action: { withAnimation(Motion.quick) { browser.librarySection = item } }
-                )
+            // The six sections plus the back button are taller than a short
+            // column, and a plain VStack let the bottom one (Extensions) fall
+            // off the drawer's bottom edge with no way to reach it. The
+            // sections scroll now, and sit centred while they fit.
+            GeometryReader { proxy in
+                ScrollView(.vertical, showsIndicators: false) {
+                    VStack(spacing: 6) {
+                        ForEach(LibrarySection.allCases, id: \.self) { item in
+                            RailButton(
+                                item: item,
+                                active: item == section,
+                                action: { withAnimation(Motion.quick) { browser.librarySection = item } }
+                            )
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: proxy.size.height)
+                }
             }
-
-            Spacer(minLength: 0)
 
             Button {
                 withAnimation(Motion.quick) { browser.librarySection = nil }
