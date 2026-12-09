@@ -450,7 +450,7 @@ final class ApplePasswords: ObservableObject {
         guard state == .paired else { return }
         guard let link = link as? KeptLink else {
             if keeps() {
-                Self.log.notice("Stay connected turned on while paired through Search's own helper: this pairing ends with Search, the next Connect is kept")
+                Self.log.notice("Stay connected turned on while paired through Scout's own helper: this pairing ends with Scout, the next Connect is kept")
             }
             return
         }
@@ -476,7 +476,7 @@ final class ApplePasswords: ObservableObject {
     /// code now, rather than an unexpected one at the next launch.
     func reconnect() async {
         guard keptFromNextConnect else { return }
-        disconnect(because: "connecting again to stay connected after Search quits")
+        disconnect(because: "connecting again to stay connected after Scout quits")
         await connect()
     }
 

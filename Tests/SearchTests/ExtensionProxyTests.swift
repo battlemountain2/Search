@@ -50,7 +50,7 @@ final class ExtensionProxyTests: XCTestCase {
         let fixed: [String: Any] = ["mode": "fixed_servers", "rules": ["singleProxy": ["host": "p.example", "port": 8080]]]
         XCTAssertNoThrow(try ExtensionProxyRules.read(fixed), "well-formed")
         XCTAssertThrowsError(try ExtensionProxyRules.checkWhenSet(fixed)) { error in
-            XCTAssertEqual(error.localizedDescription, "Search doesn't route an extension's proxy yet.")
+            XCTAssertEqual(error.localizedDescription, "Scout doesn't route an extension's proxy yet.")
         }
         for mode in ["system", "auto_detect", "direct"] {
             XCTAssertNoThrow(try ExtensionProxyRules.checkWhenSet(["mode": mode]), mode)

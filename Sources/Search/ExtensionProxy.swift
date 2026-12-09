@@ -104,19 +104,19 @@ struct ExtensionProxyRules: @unchecked Sendable {
             let named = ["singleProxy", "proxyForHttp", "proxyForHttps", "fallbackProxy"].filter { rules[$0] != nil }
             let single = server("singleProxy"), http = server("proxyForHttp"), https = server("proxyForHttps"), fallback = server("fallbackProxy")
             if named.isEmpty || [single, http, https, fallback].allSatisfy({ $0 == nil }) {
-                throw Refused(why: "Search can use an HTTP or SOCKS5 proxy, and none was given.")
+                throw Refused(why: "Scout can use an HTTP or SOCKS5 proxy, and none was given.")
             }
             // Any one named that can't be followed is refused too, rather
             // than its connections quietly taking another way out.
             if let bad = named.first(where: { server($0) == nil }) {
-                throw Refused(why: "Search can't use the proxy given for \(bad): an HTTP or SOCKS5 server with a port from 1 to 65535.")
+                throw Refused(why: "Scout can't use the proxy given for \(bad): an HTTP or SOCKS5 server with a port from 1 to 65535.")
             }
             let bypass = (rules["bypassList"] as? [Any] ?? []).compactMap { $0 as? String }
             return ExtensionProxyRules(kind: .fixed(single: single, http: http, https: https, fallback: fallback, bypass: bypass))
         case "pac_script":
             // Not followed yet: refused, so the extension knows to set
             // fixed_servers instead of believing it is in control.
-            throw Refused(why: "Search doesn't run PAC scripts yet.")
+            throw Refused(why: "Scout doesn't run PAC scripts yet.")
         default:
             throw Refused(why: "Unknown proxy mode.")
         }
@@ -130,7 +130,7 @@ struct ExtensionProxyRules: @unchecked Sendable {
     /// anyway); anything else refused by read(_:) stays refused.
     static func checkWhenSet(_ value: Any?) throws {
         if case .fixed? = try read(value)?.kind {
-            throw Refused(why: "Search doesn't route an extension's proxy yet.")
+            throw Refused(why: "Scout doesn't route an extension's proxy yet.")
         }
     }
 
