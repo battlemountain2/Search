@@ -849,17 +849,62 @@ struct LibraryDrawer: View {
                         ext: ext,
                         source: root.source,
                         size: Int64(vals?.fileSize ?? 0),
-                        modified: vals?.contentModificationDate ?? .distantPast
+                        modified: vals?.contentModificationDate ?? .distantPast,
+                        inRoot: url.deletingLastPathComponent().standardizedFileURL == root.url.standardizedFileURL
                     ))
                 }
             }
             found.sort { $0.modified > $1.modified }
-            let clipped = Array(found.prefix(150))
+            let deduped = dedupeMedia(found)
+            let clipped = Array(deduped.prefix(150))
             DispatchQueue.main.async {
                 mediaItems = clipped
                 loadingMedia = false
             }
         }
+    }
+
+    /// One photo, one tile. ~/Pictures holds the same photo several times
+    /// over — the loose file, its JPEG copy in Favorites (same name, mtime
+    /// seconds apart after the Dec 4 copy pass), its HEIC original in
+    /// iPhone Originals, sometimes a copy in Wallpapers — and the recursive
+    /// scan indexed them all, so each photo showed twice side by side in
+    /// the grid (verified on device: 137 stems shared between the loose pile
+    /// and iPhone Originals, 121 between the loose pile and Favorites).
+    /// Collapse stills that share a filename stem within one root to a
+    /// single tile. Videos and PDFs are never collapsed: a Live Photo's
+    /// .jpg + .mov are two different media, not two copies of one.
+    private func dedupeMedia(_ items: [MediaFile]) -> [MediaFile] {
+        let stills: Set<String> = ["png", "jpg", "jpeg", "webp", "gif", "heic", "tiff", "tif", "bmp"]
+        var kept: [MediaFile] = []
+        kept.reserveCapacity(items.count)
+        var indexByKey: [String: Int] = [:]
+        var seenURLs: Set<URL> = []
+        for item in items {
+            // The same file reached twice (overlapping roots, symlinks):
+            // once only.
+            guard seenURLs.insert(item.url.resolvingSymlinksInPath()).inserted else { continue }
+            guard stills.contains(item.ext) else { kept.append(item); continue }
+            let key = item.source + "\0" + item.url.deletingPathExtension().lastPathComponent.lowercased()
+            if let idx = indexByKey[key] {
+                if mediaRank(item) < mediaRank(kept[idx]) { kept[idx] = item }
+            } else {
+                indexByKey[key] = kept.count
+                kept.append(item)
+            }
+        }
+        return kept
+    }
+
+    /// Which copy of one photo the drawer keeps: the loose file in the root
+    /// first, then the copy in Favorites, then anything else; a display
+    /// format (JPG/PNG) over an original (HEIC) inside the same tier.
+    private func mediaRank(_ item: MediaFile) -> (Int, Int) {
+        let tier: Int
+        if item.inRoot { tier = 0 }
+        else if item.url.deletingLastPathComponent().lastPathComponent == "Favorites" { tier = 1 }
+        else { tier = 2 }
+        return (tier, ["heic", "heif"].contains(item.ext) ? 1 : 0)
     }
 
     private func ensureThumbnail(for item: MediaFile) {
@@ -901,6 +946,8 @@ private struct MediaFile: Identifiable {
     let source: String
     let size: Int64
     let modified: Date
+    /// Directly in the scanned root, not in one of its subfolders.
+    let inRoot: Bool
     var id: URL { url }
 }
 
