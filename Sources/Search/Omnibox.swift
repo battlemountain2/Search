@@ -47,7 +47,7 @@ struct Omnibox: View {
 
     static func floatingFieldTop(in height: CGFloat, fitted: Bool = false, high: Bool = false) -> CGFloat {
         if high { return max(0, height * 0.24) }
-        if fitted { return max(0, (height - fieldHeight) / 2 - 30) }
+        if fitted { return max(0, (height - fieldHeight) / 2 - 80) }
         return max(0, min(height * 0.32, (height - fieldHeight) / 2 - 18))
     }
     private static let panelTypeSize: CGFloat = 14
