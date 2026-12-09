@@ -1,4 +1,5 @@
 import AppKit
+import AVFoundation
 import ImageIO
 import PDFKit
 import SwiftUI
@@ -923,6 +924,28 @@ struct LibraryDrawer: View {
                 guard let doc = PDFDocument(url: url),
                       let page = doc.page(at: 0) else { return }
                 let img = page.thumbnail(of: CGSize(width: 260, height: 204), for: .cropBox)
+                DispatchQueue.main.async {
+                    thumbnails[url] = img
+                }
+            }
+            return
+        }
+        if ext == "mp4" || ext == "mov" {
+            // Videos never got a thumbnail: the image branch below returned
+            // early for them, so every .mov/.mp4 showed the grey placeholder
+            // tile. Pull a frame a little way in, not the first one — the
+            // opening frame of a phone clip is often black — falling back to
+            // the first frame for clips shorter than half a second. The
+            // preferred track transform keeps iPhone clips upright.
+            DispatchQueue.global(qos: .utility).async {
+                let asset = AVAsset(url: url)
+                let generator = AVAssetImageGenerator(asset: asset)
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: 260, height: 260)
+                let cg = (try? generator.copyCGImage(at: CMTime(seconds: 0.5, preferredTimescale: 600), actualTime: nil))
+                    ?? (try? generator.copyCGImage(at: .zero, actualTime: nil))
+                guard let cg else { return }
+                let img = NSImage(cgImage: cg, size: NSSize(width: cg.width, height: cg.height))
                 DispatchQueue.main.async {
                     thumbnails[url] = img
                 }
