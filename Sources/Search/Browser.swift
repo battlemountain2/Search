@@ -780,10 +780,13 @@ final class Browser: NSObject, ObservableObject {
     var blankFieldOnWindow: Bool {
         prefs.fieldOnWindow && active?.isBlank == true && activeSplit == nil && pageAhead == nil
     }
-    /// A blank pane keeps its field while choosing a split page, during an
-    /// explicit edit, or when there is no address bar to use.
+    /// A blank pane keeps its field at rest, as upstream draws it: the field
+    /// is the blank tab's own, not only a stand-in while choosing a split
+    /// page, during an explicit edit, or when there is no address bar to use.
+    /// While the address line itself is being typed in, that line is the
+    /// field, so the pane's stays out of the way.
     var showsBlankField: Bool {
-        !editingInline && (blankFieldOnWindow || activeSplit != nil || editing || !addressLineInSight)
+        !editingInline && (active?.isBlank == true || blankFieldOnWindow || activeSplit != nil || editing || !addressLineInSight)
     }
     /// The field is up over a peek: the window draws it, above the peek panel,
     /// rather than the page's pane, which the panel covers (see Peek.swift).
