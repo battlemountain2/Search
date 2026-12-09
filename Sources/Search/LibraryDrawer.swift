@@ -938,7 +938,7 @@ struct LibraryDrawer: View {
             // the first frame for clips shorter than half a second. The
             // preferred track transform keeps iPhone clips upright.
             DispatchQueue.global(qos: .utility).async {
-                let asset = AVAsset(url: url)
+                let asset = AVURLAsset(url: url)
                 let generator = AVAssetImageGenerator(asset: asset)
                 generator.appliesPreferredTrackTransform = true
                 generator.maximumSize = CGSize(width: 260, height: 260)
