@@ -164,18 +164,33 @@ struct Omnibox: View {
                     // the appear and disappear it had, and the overlay is what
                     // keeps that from moving the field.
                     if showsList || showsTiles || showsChips {
-                        VStack(spacing: 12) {
-                            if showsList {
-                                list
-                                    .frame(width: width)
+                        // Capped at the room below the field, scrolling past
+                        // it: the list used to run uncapped to the window's
+                        // bottom edge, clipping its last section mid-glyph.
+                        // `spaceBelow` was computed for this and never used.
+                        ScrollViewReader { reader in
+                            ScrollView(.vertical, showsIndicators: false) {
+                                VStack(spacing: 12) {
+                                    if showsList {
+                                        list
+                                            .frame(width: width)
+                                    }
+                                    if showsTiles {
+                                        HomeTiles(browser: browser, floating: true, floatingWidth: width)
+                                            .transition(.opacity)
+                                    } else if showsChips {
+                                        HomeGrid(browser: browser, floating: true)
+                                            .frame(width: width)
+                                            .transition(.opacity)
+                                    }
+                                }
                             }
-                            if showsTiles {
-                                HomeTiles(browser: browser, floating: true, floatingWidth: width)
-                                    .transition(.opacity)
-                            } else if showsChips {
-                                HomeGrid(browser: browser, floating: true)
-                                    .frame(width: width)
-                                    .transition(.opacity)
+                            .frame(maxHeight: max(0, spaceBelow - 12))
+                            .onChange(of: browser.picked) { _, index in
+                                guard showsList, let index,
+                                      let target = browser.presentedOffers.first(where: { $0.offset == index })
+                                else { return }
+                                reader.scrollTo(target.element.id)
                             }
                         }
                         .offset(y: Self.fieldHeight + (showsList ? 8 : 12))
